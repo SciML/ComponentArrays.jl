@@ -579,6 +579,8 @@ Only matching names are updated, including within nested components and arrays o
 named records. A matching name with an incompatible structure or shape throws an
 `ArgumentError`. Both inputs are left intact.
 Shape compatibility uses the stored component shape, since construction flattens arrays of named records.
+A record-array update containing only empty fields requires a zero-width destination
+partition because the flat layout omits the record count for zero-width partitions.
 
 # Example
 ```jldoctest
@@ -605,23 +607,20 @@ end
 function _update_component!(dest::ComponentVector, src::ComponentVector, _)
     dest_axis = only(getaxes(dest))
     src_axis = only(getaxes(src))
-    dest_data = _update_component_storage(getdata(dest))
-    src_data = _update_component_storage(getdata(src))
-    dest_shift = (firstindex(dest_data) - firstindex(getdata(dest)),)
-    src_shift = (firstindex(src_data) - firstindex(getdata(src)),)
+    dest_data = getdata(dest)
+    src_data = getdata(src)
     for name in keys(src)
         haskey(dest, name) || continue
         dest_idx = dest_axis[name]
         src_idx = src_axis[name]
         dest_zero_width = _is_zero_width_partition(dest_idx.ax)
         src_zero_width = _is_zero_width_partition(src_idx.ax)
-        i = _shift_update_index(dest_idx.idx, dest_shift)
-        j = _shift_update_index(src_idx.idx, src_shift)
+        i, j = dest_idx.idx, src_idx.idx
         if dest_idx.ax isa NullAxis || src_idx.ax isa NullAxis
             if !(dest_idx.ax isa NullAxis && src_idx.ax isa NullAxis)
                 throw(ArgumentError("Incompatible structure for component $name"))
             end
-            dest_data[i:i] = _update_component_source(dest_data, src_data[j:j])
+            _update_component!(view(dest_data, i:i), view(src_data, j:j), name)
         elseif dest_zero_width || src_zero_width
             dest_zero_width && src_zero_width ||
                 throw(ArgumentError("Incompatible shape for component $name"))
@@ -630,9 +629,7 @@ function _update_component!(dest::ComponentVector, src::ComponentVector, _)
             src_record = ComponentArray(view(src_data, j), Axis(src_idx.ax))
             _update_component!(dest_record, src_record, name)
         else
-            dest_view = ComponentArray(view(dest_data, i), dest_idx.ax)
-            src_view = ComponentArray(view(src_data, j), src_idx.ax)
-            _update_component!(dest_view, src_view, name)
+            _update_component!(view(dest, name), view(src, name), name)
         end
     end
     return nothing
@@ -653,7 +650,10 @@ function _update_component!(dest, src, key)
         throw(ArgumentError("Incompatible structure for component $key"))
     end
     size(dest) == size(src) || throw(ArgumentError("Incompatible shape for component $key"))
-    dest .= _update_component_source(dest, src)
+    # Normalize storage after resolving the logical component views.
+    dest_storage = _update_component_storage(dest)
+    source = _update_component_source(dest_storage, _update_component_storage(src))
+    copyto!(dest_storage, firstindex(dest_storage), source, firstindex(source), length(dest_storage))
     return nothing
 end
 

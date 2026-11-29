@@ -209,3 +209,9 @@ end
         end
     end
 end
+
+include("../shared/offset_update_tests.jl")
+@testset "Offset update backings" begin
+    test_offset_updates(identity)
+    test_offset_updates(jl)
+end

@@ -151,3 +151,6 @@ using Test
         @test eltype(result) === Any
     end
 end
+
+include("shared/offset_update_tests.jl")
+test_offset_updates(identity)
