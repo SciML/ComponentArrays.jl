@@ -52,15 +52,50 @@ end
     end
 
     @testset "lmul!" begin
-        @testset "complex identity" begin
-            data = jl(Float32[Inf, 2, -Inf])
+        @testset "complex identity on real storage" begin
+            scalar = 1 + 0im
+            expected = Float32[Inf, 2, -Inf]
+            data = jl(expected)
             x = ComponentArray(data, Axis(a = 1:3))
             component_axes = getaxes(x)
+            cpu_result = try
+                invoke(LinearAlgebra.lmul!, Tuple{Number, AbstractArray}, scalar, expected)
+            catch error
+                error isa InexactError || rethrow()
+                error
+            end
 
-            @test LinearAlgebra.lmul!(1 + 0im, x) === x
+            if cpu_result isa InexactError
+                @test_throws "InexactError" LinearAlgebra.lmul!(scalar, x)
+            else
+                @test LinearAlgebra.lmul!(scalar, x) === x
+            end
             @test getdata(x) === data
             @test getaxes(x) == component_axes
-            @test Array(data) == Float32[Inf, 2, -Inf]
+            @test isequal(Array(data), expected)
+        end
+
+        @testset "complex identity on contiguous complex storage" begin
+            scalar = 1 + 0im
+            expected = ComplexF32[ComplexF32(Inf, 2), 3 + 4im]
+            data = jl(expected)
+            x = ComponentArray(data, Axis(a = 1:2))
+            invoke(LinearAlgebra.lmul!, Tuple{Number, AbstractArray}, scalar, expected)
+
+            @test LinearAlgebra.lmul!(scalar, x) === x
+            @test isequal(Array(data), expected)
+        end
+
+        @testset "complex identity on repeated indices" begin
+            scalar = 1 + 0im
+            expected = ComplexF32[ComplexF32(Inf, 2), 3 + 4im]
+            storage = jl(expected)
+            indices = [1, 1]
+            x = ComponentArray(view(storage, indices), Axis(a = 1:2))
+            invoke(LinearAlgebra.lmul!, Tuple{Number, AbstractArray}, scalar, view(expected, indices))
+
+            @test (JLArrays.@allowscalar LinearAlgebra.lmul!(scalar, x)) === x
+            @test isequal(Array(storage), expected)
         end
 
         @testset "contiguous storage" begin

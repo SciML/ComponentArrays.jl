@@ -57,9 +57,12 @@ has_unique_gpu_indices(::Type{<:Base.ReshapedArray{T, N, P}}) where {T, N, P} =
 
 # Broadcast supports dense GPU arrays and their uniquely indexed views and reshapes covered by AnyGPUArray.
 function LinearAlgebra.lmul!(a::Number, x::ComponentArray{T, N, <:GPUArrays.AnyGPUArray}) where {T, N}
-    isone(a) && return x
     data = getdata(x)
     has_unique_gpu_indices(typeof(data)) || return invoke(LinearAlgebra.lmul!, Tuple{Number, AbstractArray}, a, x)
+    # LinearAlgebra a32a281742 added the shortcut, first bundled by Julia 2c2114ceed.
+    @static if VERSION >= v"1.13.0-DEV.592"
+        isone(a) && return x
+    end
     data .= a .* data
     return x
 end
