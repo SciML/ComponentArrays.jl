@@ -88,3 +88,32 @@ end
         @test_nowarn mul!(deepcopy(A), A', transpose(A), 1, 2)
     end
 end
+
+@testset "Structured updates" begin
+    scalar_default = ComponentVector{Float32}(block = (a = 1, b = 2), tail = 3)
+    scalar_update = ComponentVector(block = (b = 9.0,))
+    vector_default = ComponentVector{Float32}(block = (a = [1, 2], b = 3), tail = 4)
+    vector_update = ComponentVector(block = (a = [8.0, 9.0],))
+
+    for (device_default, device_update) in ((identity, jl), (jl, identity), (jl, jl))
+        @testset "$device_default default, $device_update update" begin
+            for (default, update, expected) in (
+                    (scalar_default, scalar_update, Float32[1, 9, 3]),
+                    (vector_default, vector_update, Float32[8, 9, 3, 4]),
+                )
+                @testset "Update with $(length(update)) values" begin
+                    backed_default = ComponentVector(device_default(getdata(default)), getaxes(default))
+                    backed_update = ComponentVector(device_update(getdata(update)), getaxes(update))
+                    result = update_component_array(backed_default, backed_update)
+
+                    @test Array(getdata(result)) == expected
+                    @test typeof(getdata(result)) === typeof(getdata(backed_default))
+                    @test getaxes(result) == getaxes(backed_default)
+                    @test eltype(result) === eltype(backed_default)
+                    @test Array(getdata(backed_default)) == getdata(default)
+                    @test Array(getdata(backed_update)) == getdata(update)
+                end
+            end
+        end
+    end
+end

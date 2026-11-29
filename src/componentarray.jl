@@ -578,6 +578,7 @@ The backing storage type may change to provide writable storage.
 Only matching names are updated, including within nested components and arrays of
 named records. A matching name with an incompatible structure or shape throws an
 `ArgumentError`. Both inputs are left intact.
+Shape compatibility uses the stored component shape, since construction flattens arrays of named records.
 
 # Example
 ```jldoctest
@@ -591,8 +592,10 @@ ComponentVector{Float64}(sig = (mu = 1.1, sigma = 2.0), bg = 3.3)
 """
 function update_component_array(default::ComponentVector, update::ComponentVector)
     data = getdata(default)
-    result = ComponentArray(
-        ArrayInterface.can_setindex(data) ? copy(data) : collect(data), getaxes(default)
+    result_data = copyto!(similar(data), data)
+    component_axes = getaxes(default)
+    result = ComponentVector{eltype(data), typeof(result_data), typeof(component_axes)}(
+        result_data, component_axes
     )
     _update_component!(result, update, nothing)
     return result
@@ -610,7 +613,8 @@ function _update_component!(dest::ComponentVector, src::ComponentVector, _)
                 throw(ArgumentError("Incompatible structure for component $name"))
             end
             i, j = dest_idx.idx, src_idx.idx
-            getdata(dest)[i:i] = getdata(src)[j:j]
+            dest_data = getdata(dest)
+            dest_data[i:i] = _update_component_source(dest_data, getdata(src)[j:j])
         else
             _update_component!(view(dest, name), view(src, name), name)
         end
@@ -631,6 +635,8 @@ function _update_component!(dest, src, key)
         throw(ArgumentError("Incompatible structure for component $key"))
     end
     size(dest) == size(src) || throw(ArgumentError("Incompatible shape for component $key"))
-    dest .= src
+    dest .= _update_component_source(dest, src)
     return nothing
 end
+
+_update_component_source(dest, src) = src

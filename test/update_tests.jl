@@ -1,4 +1,5 @@
 using ComponentArrays
+using OffsetArrays: OffsetArray
 using Test
 
 @testset "ComponentArray Update" begin
@@ -108,5 +109,27 @@ using Test
         end
 
         @test storage == [0, 1, 2, 3, 0]
+    end
+
+    @testset "Offset range backing" begin
+        default = ComponentVector(OffsetArray(1:3, 0:2), Axis(a = 0, b = 1:2))
+        update = ComponentVector(a = 9)
+        result = update_component_array(default, update)
+
+        @test collect(getdata(result)) == [9, 2, 3]
+        @test axes(getdata(result)) == axes(getdata(default))
+        @test getaxes(result) == getaxes(default)
+        @test eltype(result) === eltype(default)
+        @test collect(getdata(default)) == [1, 2, 3]
+        @test getdata(update) == [9]
+    end
+
+    @testset "Empty backing element type" begin
+        default = ComponentVector(view(Any[], :), (FlatAxis(),))
+        result = update_component_array(default, ComponentVector(a = 9))
+
+        @test isempty(result)
+        @test getaxes(result) == getaxes(default)
+        @test eltype(result) === Any
     end
 end

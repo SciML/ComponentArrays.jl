@@ -15,6 +15,10 @@ const GPUComponentVecorMat{
     T, Ax,
 } = Union{GPUComponentVector{T, Ax}, GPUComponentMatrix{T, Ax}}
 
+function ComponentArrays._update_component_source(dest, src::GPUArrays.AnyGPUArray)
+    return dest isa GPUArrays.AnyGPUArray ? src : Array(src)
+end
+
 @static if pkgversion(GPUArrays) < v"11"
     GPUArrays.backend(x::ComponentArray) = GPUArrays.backend(getdata(x))
 
