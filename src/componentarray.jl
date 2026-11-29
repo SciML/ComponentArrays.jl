@@ -592,7 +592,8 @@ ComponentVector{Float64}(sig = (mu = 1.1, sigma = 2.0), bg = 3.3)
 """
 function update_component_array(default::ComponentVector, update::ComponentVector)
     data = getdata(default)
-    result_data = copyto!(similar(data), data)
+    result_data = similar(data)
+    copyto!(_update_component_storage(result_data), _update_component_storage(data))
     component_axes = getaxes(default)
     result = ComponentVector{eltype(data), typeof(result_data), typeof(component_axes)}(
         result_data, component_axes
@@ -604,28 +605,34 @@ end
 function _update_component!(dest::ComponentVector, src::ComponentVector, _)
     dest_axis = only(getaxes(dest))
     src_axis = only(getaxes(src))
+    dest_data = _update_component_storage(getdata(dest))
+    src_data = _update_component_storage(getdata(src))
+    dest_shift = (firstindex(dest_data) - firstindex(getdata(dest)),)
+    src_shift = (firstindex(src_data) - firstindex(getdata(src)),)
     for name in keys(src)
         haskey(dest, name) || continue
         dest_idx = dest_axis[name]
         src_idx = src_axis[name]
         dest_zero_width = _is_zero_width_partition(dest_idx.ax)
         src_zero_width = _is_zero_width_partition(src_idx.ax)
+        i = _shift_update_index(dest_idx.idx, dest_shift)
+        j = _shift_update_index(src_idx.idx, src_shift)
         if dest_idx.ax isa NullAxis || src_idx.ax isa NullAxis
             if !(dest_idx.ax isa NullAxis && src_idx.ax isa NullAxis)
                 throw(ArgumentError("Incompatible structure for component $name"))
             end
-            i, j = dest_idx.idx, src_idx.idx
-            dest_data = getdata(dest)
-            dest_data[i:i] = _update_component_source(dest_data, getdata(src)[j:j])
+            dest_data[i:i] = _update_component_source(dest_data, src_data[j:j])
         elseif dest_zero_width || src_zero_width
             dest_zero_width && src_zero_width ||
                 throw(ArgumentError("Incompatible shape for component $name"))
             # The flat storage omits the record count for zero-width partitions.
-            dest_record = ComponentArray(view(getdata(dest), dest_idx.idx), Axis(dest_idx.ax))
-            src_record = ComponentArray(view(getdata(src), src_idx.idx), Axis(src_idx.ax))
+            dest_record = ComponentArray(view(dest_data, i), Axis(dest_idx.ax))
+            src_record = ComponentArray(view(src_data, j), Axis(src_idx.ax))
             _update_component!(dest_record, src_record, name)
         else
-            _update_component!(view(dest, name), view(src, name), name)
+            dest_view = ComponentArray(view(dest_data, i), dest_idx.ax)
+            src_view = ComponentArray(view(src_data, j), src_idx.ax)
+            _update_component!(dest_view, src_view, name)
         end
     end
     return nothing
@@ -651,3 +658,16 @@ function _update_component!(dest, src, key)
 end
 
 _update_component_source(dest, src) = src
+_update_component_storage(data) = data
+
+function _shift_update_index(index, offsets)
+    shift = only(offsets)
+    return iszero(shift) ? index : index .+ shift
+end
+_shift_update_index(index::Colon, _) = index
+function _shift_update_index(index::CartesianIndex, offsets)
+    return all(iszero, offsets) ? index : index + CartesianIndex(offsets)
+end
+function _shift_update_index(index::AbstractArray{<:CartesianIndex}, offsets)
+    return all(iszero, offsets) ? index : index .+ Ref(CartesianIndex(offsets))
+end

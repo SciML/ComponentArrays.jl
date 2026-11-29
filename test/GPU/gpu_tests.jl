@@ -1,5 +1,6 @@
 using ComponentArrays
 using JLArrays, LinearAlgebra
+using OffsetArrays: OffsetArray, no_offset_view
 using Test
 
 JLArrays.allowscalar(false)
@@ -131,6 +132,80 @@ end
             staged = ComponentArrays._update_component_source(dest_view, src)
             @test typeof(staged) === typeof(dest)
             @test Array(staged) == Float32[8, 9]
+        end
+    end
+end
+
+@testset "Offset-backed updates" begin
+    @testset "Offset GPU backing" begin
+        values = jl(Float32[1, 2, 3])
+        shifted = ComponentVector(OffsetArray(values, 0:2), Axis(x = 0, b = 1:2))
+
+        @testset "Empty update" begin
+            result = update_component_array(shifted, ComponentVector())
+            @test typeof(getdata(result)) === typeof(getdata(shifted))
+            @test axes(getdata(result)) == axes(getdata(shifted))
+            @test getaxes(result) == getaxes(shifted)
+            @test Array(parent(getdata(result))) == Float32[1, 2, 3]
+            @test parent(getdata(result)) !== values
+        end
+
+        @testset "Offset GPU default" begin
+            update = ComponentVector(x = 9.0, b = [8.0, 7.0])
+            result = update_component_array(shifted, update)
+            @test typeof(getdata(result)) === typeof(getdata(shifted))
+            @test axes(getdata(result)) == axes(getdata(shifted))
+            @test getaxes(result) == getaxes(shifted)
+            @test Array(parent(getdata(result))) == Float32[9, 8, 7]
+            @test Array(values) == Float32[1, 2, 3]
+            @test getdata(update) == [9.0, 8.0, 7.0]
+        end
+
+        @testset "Offset GPU source" begin
+            default = ComponentVector(x = 9.0, b = [8.0, 7.0], tail = 6.0)
+            result = update_component_array(default, shifted)
+            @test getdata(result) == [1.0, 2.0, 3.0, 6.0]
+            @test typeof(getdata(result)) === typeof(getdata(default))
+            @test getaxes(result) == getaxes(default)
+            @test getdata(default) == [9.0, 8.0, 7.0, 6.0]
+            @test Array(values) == Float32[1, 2, 3]
+        end
+    end
+
+    @testset "Views of offset GPU backing" begin
+        values = jl(Float32[0, 1, 2, 3, 4])
+        shifted = OffsetArray(values, -1:3)
+        shifted_matrix = OffsetArray(reshape(values, 1, 5), 0:0, -1:3)
+        cpu = ComponentVector(x = 9.0, b = [8.0, 7.0])
+
+        for (label, backing, expected) in (
+                ("range", view(shifted, 0:2), Float32[1, 2, 3]),
+                ("strided", view(shifted, -1:2:3), Float32[0, 2, 4]),
+                ("full", view(OffsetArray(view(values, 2:4), 0:2), :), Float32[1, 2, 3]),
+                ("offset wrapper", OffsetArray(view(values, 1:2:5), 0:2), Float32[0, 2, 4]),
+                ("reshaped", reshape(view(shifted_matrix, 0:0, -1:2:3), 3), Float32[0, 2, 4]),
+            )
+            start = firstindex(backing)
+            wrapped = ComponentVector(backing, Axis(x = start, b = (start + 1):(start + 2)))
+
+            @testset "$label default" begin
+                result = update_component_array(wrapped, cpu)
+                storage = no_offset_view(getdata(result))
+                @test storage isa JLArray
+                @test Array(storage) == Float32[9, 8, 7]
+                @test axes(getdata(result)) == axes(backing)
+                @test getaxes(result) == getaxes(wrapped)
+                @test Array(values) == Float32[0, 1, 2, 3, 4]
+                @test getdata(cpu) == [9.0, 8.0, 7.0]
+            end
+
+            @testset "$label source" begin
+                result = update_component_array(cpu, wrapped)
+                @test getdata(result) == expected
+                @test getaxes(result) == getaxes(cpu)
+                @test Array(values) == Float32[0, 1, 2, 3, 4]
+                @test getdata(cpu) == [9.0, 8.0, 7.0]
+            end
         end
     end
 end
