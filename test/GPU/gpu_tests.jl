@@ -86,6 +86,15 @@ end
             @test Array(storage) == Float32[-2, 10, 6, 20, -1, 30, -8, 40]
         end
 
+        @testset "reshaped strided view" begin
+            storage = jl(Float32[1, 10, -3, 20, 0.5, 30, 4, 40])
+            data = reshape(view(storage, 1:2:7), 2, 2)
+            x = ComponentArray(data, Axis(a = 1:2), Axis(b = 1:2))
+
+            @test LinearAlgebra.lmul!(-2.0f0, x) === x
+            @test Array(storage) == Float32[-2, 10, 6, 20, -1, 30, -8, 40]
+        end
+
         @testset "empty storage" begin
             data = jl(Float32[])
             x = ComponentArray(data, Axis(a = 1:0))
@@ -95,6 +104,19 @@ end
             @test getdata(x) === data
             @test getaxes(x) == component_axes
             @test isempty(data)
+        end
+
+        @testset "repeated indices" begin
+            indices = fill(1, 1_000_001)
+            for _ in 1:12
+                storage = jl(Float32[1, 2])
+                data = view(storage, indices)
+                x = ComponentArray(data, Axis(a = eachindex(indices)))
+
+                result = JLArrays.@allowscalar LinearAlgebra.lmul!(-1.0f0, x)
+                @test result === x
+                @test Array(storage) == Float32[-1, 2]
+            end
         end
     end
 

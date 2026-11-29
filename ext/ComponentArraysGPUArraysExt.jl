@@ -42,9 +42,24 @@ LinearAlgebra.dot(x::AbstractGPUArray, y::GPUComponentArray) = dot(x, getdata(y)
 LinearAlgebra.norm(ca::GPUComponentArray, p::Real) = norm(getdata(ca), p)
 LinearAlgebra.rmul!(ca::GPUComponentArray, b::Number) = GPUArrays.generic_rmul!(ca, b)
 
+const GPUIndexRange = Union{AbstractUnitRange{<:Integer}, StepRange{<:Integer, <:Integer}}
+const UniqueGPUIndex = Union{
+    Integer, CartesianIndex, Colon, GPUIndexRange, LinearIndices,
+    CartesianIndices{<:Any, <:Tuple{Vararg{GPUIndexRange}}},
+}
+
+has_unique_gpu_indices(::Type) = false
+has_unique_gpu_indices(::Type{<:AbstractGPUArray}) = true
+has_unique_gpu_indices(::Type{<:SubArray{T, N, P, <:Tuple{Vararg{UniqueGPUIndex}}}}) where {T, N, P} =
+    has_unique_gpu_indices(P)
+has_unique_gpu_indices(::Type{<:Base.ReshapedArray{T, N, P}}) where {T, N, P} =
+    has_unique_gpu_indices(P)
+
+# Broadcast supports dense GPU arrays and their uniquely indexed views and reshapes covered by AnyGPUArray.
 function LinearAlgebra.lmul!(a::Number, x::ComponentArray{T, N, <:GPUArrays.AnyGPUArray}) where {T, N}
     isone(a) && return x
     data = getdata(x)
+    has_unique_gpu_indices(typeof(data)) || return invoke(LinearAlgebra.lmul!, Tuple{Number, AbstractArray}, a, x)
     data .= a .* data
     return x
 end
