@@ -50,9 +50,20 @@ using Test
         )
     end
 
+    @testset "Preserve bare scalar indices" begin
+        for index in (Int32(1), UInt(1), CartesianIndex(1))
+            right = ComponentVector([42], Axis(a = index))
+            merged = merge(ComponentVector(prefix = 7), right)
+            @test right.a === 42
+            @test merged.a === 42
+            @test getaxes(merged) == (Axis(prefix = 1, a = 2),)
+        end
+    end
+
     @testset "Empty inputs" begin
         empty = ComponentVector{Float64}()
         vector = ComponentVector(a = 2)
+        @test merge(empty) === empty
         for merged in (merge(empty, vector), merge(vector, empty))
             @test NamedTuple(merged) === (a = 2.0,)
             @test getdata(merged) == [2.0]
@@ -63,6 +74,16 @@ using Test
         @test isempty(getdata(merged))
         @test keys(merged) == ()
         @test getaxes(merged) == (Axis(),)
+    end
+
+    @testset "Reject nonempty unnamed inputs" begin
+        unnamed = ComponentVector([11, 22], (FlatAxis(),))
+        named = ComponentVector(a = 3)
+        @test_throws ArgumentError merge(unnamed)
+        @test_throws ArgumentError merge(unnamed, named)
+        @test_throws ArgumentError merge(named, unnamed)
+        @test_throws ArgumentError merge(unnamed, unnamed)
+        @test_throws ArgumentError merge(named, named, unnamed)
     end
 
     @testset "Three inputs" begin
@@ -79,5 +100,18 @@ using Test
         fourth = ComponentVector(a = 7, e = 8)
         @test NamedTuple(merge(first, second, third, fourth)) ==
             (a = 7, b = 2, c = 4, d = 6, e = 8)
+    end
+
+    @testset "Convert directly to the final promoted type" begin
+        large = Int64(2)^53 + 1
+        merged = merge(
+            ComponentVector(a = large), ComponentVector(b = 0.0),
+            ComponentVector(c = big"0.0")
+        )
+        @test eltype(merged) === BigFloat
+        @test NamedTuple(merged) == (a = BigFloat(large), b = big"0.0", c = big"0.0")
+        @test NamedTuple(
+            merge(ComponentVector(a = -1), ComponentVector(b = UInt(2)), ComponentVector(c = 3.0))
+        ) === (a = -1.0, b = 2.0, c = 3.0)
     end
 end

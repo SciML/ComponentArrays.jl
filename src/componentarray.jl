@@ -572,6 +572,7 @@ valkeys(ca::ComponentVector) = valkeys(getaxes(ca)[1])
 Merge the named components of CPU-backed vectors in the order their keys first appear.
 For duplicate keys, the entire component, including its shape and nested keys, comes
 from the rightmost input. The result uses the promoted element type of the inputs.
+Nonempty inputs must have named components.
 
 # Examples
 
@@ -591,20 +592,27 @@ julia> merge(c2, c1)
 ComponentVector{Float64}(a = 1.2, h = 4.0, b = 2.3)
 ```
 """
-Base.merge(ca::ComponentVector) = ca
-function Base.merge(ca1::ComponentVector{T1}, ca2::ComponentVector{T2}) where {T1, T2}
-    left = map(idx -> (getdata(ca1), ComponentIndex(idx)), indexmap(only(getaxes(ca1))))
-    right = map(idx -> (getdata(ca2), ComponentIndex(idx)), indexmap(only(getaxes(ca2))))
+function Base.merge(ca::ComponentVector, others::ComponentVector...)
+    inputs = (ca, others...)
+    axis_maps = map(inputs) do input
+        idxmap = something(indexmap(only(getaxes(input))), (;))
+        if isempty(idxmap) && !isempty(input)
+            throw(ArgumentError("cannot merge a nonempty ComponentVector without named components"))
+        end
+        return idxmap
+    end
+    isempty(others) && return ca
 
-    data = Vector{promote_type(T1, T2)}()
-    idxmap = map(merge(left, right)) do (source, component)
+    components = map(inputs, axis_maps) do input, idxmap
+        return map(idx -> (getdata(input), idx), idxmap)
+    end
+    data = Vector{promote_type(map(eltype, inputs)...)}()
+    idxmap = map(merge(components...)) do (source, idx)
+        component = ComponentIndex(idx)
         start = length(data) + 1
         append!(data, view(source, component.idx))
+        idx isa Union{Integer, CartesianIndex} && return start
         return _maybe_view_axis(start:length(data), component.ax)
     end
     return ComponentArray(data, (Axis(idxmap),))
-end
-
-function Base.merge(ca1::ComponentVector, ca2::ComponentVector, others::ComponentVector...)
-    return foldl(merge, others; init = merge(ca1, ca2))
 end
