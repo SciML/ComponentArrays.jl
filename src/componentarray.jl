@@ -570,46 +570,67 @@ end
 valkeys(ca::ComponentVector) = valkeys(getaxes(ca)[1])
 
 """
-    update_component_array(default::ComponentArray{T}, update::ComponentArray) where {T}
+    update_component_array(default::ComponentVector, update::ComponentVector)
 
-Update a ComponentArray with values from another ComponentArray while preserving structure and type stability.
-Only matching entries are updated, allowing for partial updates of nested structures.
+Return an updated copy of `default` with the same component axes and element type.
+The backing storage type may change to provide writable storage.
 
-# Arguments
-- `default::ComponentArray{T}`: The ComponentArray to update, serving as both template and target
-- `update::ComponentArray`: The ComponentArray containing the new values
-
-# Returns
-- A new ComponentArray with the same type and structure as `default`, updated with values from `update`
+Only matching names are updated, including within nested components and arrays of
+named records. A matching name with an incompatible structure or shape throws an
+`ArgumentError`. Both inputs are left intact.
 
 # Example
-```julia
-default = ComponentArray(sig = (mu = 1.0, sigma = 2.0), bg = 3.0)
-update = ComponentArray(sig = (mu = 1.1,), bg = 3.3)
-result = update_component_array(default, update)
-# result.sig.mu == 1.1
-# result.sig.sigma == 2.0
-# result.bg == 3.3
+```jldoctest
+julia> default = ComponentVector(sig = (mu = 1.0, sigma = 2.0), bg = 3.0);
+
+julia> update = ComponentVector(sig = (mu = 1.1,), bg = 3.3);
+
+julia> update_component_array(default, update)
+ComponentVector{Float64}(sig = (mu = 1.1, sigma = 2.0), bg = 3.3)
 ```
 """
-function update_component_array(default::ComponentArray{T}, update::ComponentArray) where {T}
-    result = copy(default)
+function update_component_array(default::ComponentVector, update::ComponentVector)
+    data = getdata(default)
+    result = ComponentArray(
+        ArrayInterface.can_setindex(data) ? copy(data) : collect(data), getaxes(default)
+    )
+    _update_component!(result, update, nothing)
+    return result
+end
 
-    # Update matching fields using ComponentArray's natural indexing
-    for key in propertynames(update)
-        if hasproperty(default, key)
-            update_val = update[key]
-            default_val = default[key]
-
-            if default_val isa ComponentArray && update_val isa ComponentArray
-                # Recursively update nested ComponentArrays
-                result[key] = update_component_array(default_val, update_val)
-            else
-                # Direct update for leaf values
-                result[key] = update_val
+function _update_component!(dest::ComponentVector, src::ComponentVector, _)
+    dest_axis = only(getaxes(dest))
+    src_axis = only(getaxes(src))
+    for name in keys(src)
+        haskey(dest, name) || continue
+        dest_idx = dest_axis[name]
+        src_idx = src_axis[name]
+        if dest_idx.ax isa NullAxis || src_idx.ax isa NullAxis
+            if !(dest_idx.ax isa NullAxis && src_idx.ax isa NullAxis)
+                throw(ArgumentError("Incompatible structure for component $name"))
             end
+            i, j = dest_idx.idx, src_idx.idx
+            getdata(dest)[i:i] = getdata(src)[j:j]
+        else
+            _update_component!(view(dest, name), view(src, name), name)
         end
     end
+    return nothing
+end
 
-    return result
+function _update_component!(dest::LazyArray, src::LazyArray, key)
+    size(dest) == size(src) || throw(ArgumentError("Incompatible shape for component $key"))
+    for (dest_record, src_record) in zip(dest, src)
+        _update_component!(dest_record, src_record, key)
+    end
+    return nothing
+end
+
+function _update_component!(dest, src, key)
+    if dest isa Union{ComponentArray, LazyArray} || src isa Union{ComponentArray, LazyArray}
+        throw(ArgumentError("Incompatible structure for component $key"))
+    end
+    size(dest) == size(src) || throw(ArgumentError("Incompatible shape for component $key"))
+    dest .= src
+    return nothing
 end

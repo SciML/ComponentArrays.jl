@@ -51,4 +51,62 @@ using Test
     @test !hasproperty(result_nonexist, :nonexistent)
     @test typeof(result_nonexist) == typeof(default)
     @test getaxes(result_nonexist) == getaxes(default)
+
+    @testset "Incompatible component updates" begin
+        named = ComponentVector(block = (a = 1, b = 2))
+        vector = ComponentVector(block = [10, 20])
+        matrix = ComponentVector(block = [1 3; 2 4])
+        flat = ComponentVector(block = [10, 20, 30, 40])
+        scalar = ComponentVector(block = 1)
+        singleton = ComponentVector(block = [10])
+        records = ComponentVector(block = [(a = 1, b = 2), (a = 3, b = 4)])
+        short_records = ComponentVector(block = [(b = 9,)])
+
+        for (default, update) in (
+                (named, vector), (vector, named), (matrix, flat),
+                (scalar, singleton), (singleton, scalar),
+                (records, short_records), (records, flat),
+            )
+            before_default = copy(getdata(default))
+            before_update = copy(getdata(update))
+            @test_throws ArgumentError update_component_array(default, update)
+            @test getdata(default) == before_default
+            @test getdata(update) == before_update
+        end
+
+        component_matrix = ComponentMatrix(ones(2, 2), Axis(a = 1, b = 2), Axis(a = 1, b = 2))
+        @test_throws MethodError update_component_array(component_matrix, component_matrix)
+        @test_throws MethodError update_component_array(named, component_matrix)
+        @test_throws MethodError update_component_array(component_matrix, named)
+    end
+
+    @testset "Named record updates" begin
+        default = ComponentVector{Float32}(block = [(a = 1, b = 2), (a = 3, b = 4)])
+        update = ComponentVector(block = [(b = 9,), (b = 8,)])
+        result = update_component_array(default, update)
+
+        @test getdata(result) == Float32[1, 9, 3, 8]
+        @test getaxes(result) == getaxes(default)
+        @test eltype(result) === eltype(default)
+        @test getdata(default) == Float32[1, 2, 3, 4]
+        @test getdata(update) == [9, 8]
+    end
+
+    @testset "Writable update results" begin
+        named = ComponentVector(block = (a = 1, b = 2), other = 3)
+        update = ComponentVector(block = (b = 9,))
+        storage = [0, 1, 2, 3, 0]
+
+        for data in (@view(storage[2:4]), 1:3)
+            default = ComponentVector(data, getaxes(named))
+            result = update_component_array(default, update)
+            @test getdata(result) == [1, 9, 3]
+            @test getaxes(result) == getaxes(default)
+            @test eltype(result) === eltype(default)
+            @test getdata(default) == [1, 2, 3]
+            @test getdata(update) == [9]
+        end
+
+        @test storage == [0, 1, 2, 3, 0]
+    end
 end
