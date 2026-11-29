@@ -81,6 +81,20 @@ using Test
         @test_throws MethodError update_component_array(component_matrix, named)
     end
 
+    @testset "Integer scalar selectors" begin
+        wide = ComponentVector(x = 9)
+        narrow = ComponentVector([1, 2], Axis(x = Int32(1), y = 2))
+        singleton = ComponentVector(x = [8])
+
+        @test getdata(update_component_array(narrow, wide)) == [9, 2]
+        @test getdata(update_component_array(wide, narrow)) == [1]
+        @test_throws ArgumentError update_component_array(narrow, singleton)
+        @test_throws ArgumentError update_component_array(singleton, narrow)
+        @test getdata(narrow) == [1, 2]
+        @test getdata(wide) == [9]
+        @test getdata(singleton) == [8]
+    end
+
     @testset "Named record updates" begin
         default = ComponentVector{Float32}(block = [(a = 1, b = 2), (a = 3, b = 4)])
         update = ComponentVector(block = [(b = 9,), (b = 8,)])

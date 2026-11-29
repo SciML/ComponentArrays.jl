@@ -137,6 +137,8 @@ run_qa(
                 :_getindex, :recursive_eltype, :Grads, :TrackedStyle, :data,
                 # The offset GPU extension recursively normalizes parent storage.
                 :_update_component_storage,
+                # OffsetArrays documents no_offset_view and declares it public starting in 1.18.
+                (pkgversion(OffsetArrays) < v"1.18" ? (:no_offset_view,) : ())...,
                 :extract_grad!, :istracked, :tracker, :Broadcasted, :materialize,
                 :AsPrimal, :FData, :FriendlyTangentCache, :NoFData, :NoRData,
                 :NoTangent, :Tangent, :friendly_tangent_cache,

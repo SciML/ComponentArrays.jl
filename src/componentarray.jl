@@ -620,8 +620,10 @@ function _update_component!(dest::ComponentVector, src::ComponentVector, _)
         dest_zero_width = _is_zero_width_partition(dest_idx.ax)
         src_zero_width = _is_zero_width_partition(src_idx.ax)
         i, j = dest_idx.idx, src_idx.idx
-        if dest_idx.ax isa NullAxis || src_idx.ax isa NullAxis
-            if !(dest_idx.ax isa NullAxis && src_idx.ax isa NullAxis)
+        dest_scalar = i isa Integer && dest_idx.ax isa NullorFlatAxis
+        src_scalar = j isa Integer && src_idx.ax isa NullorFlatAxis
+        if dest_scalar || src_scalar
+            if !(dest_scalar && src_scalar)
                 throw(ArgumentError("Incompatible structure for component $name"))
             end
             _update_component!(view(dest_data, i:i), view(src_data, j:j), name)
