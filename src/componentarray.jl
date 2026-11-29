@@ -604,15 +604,43 @@ function Base.merge(ca::ComponentVector, others::ComponentVector...)
     isempty(others) && return ca
 
     components = map(inputs, axis_maps) do input, idxmap
-        return map(idx -> (getdata(input), idx), idxmap)
+        ax = only(getaxes(input))
+        names = keys(idxmap)
+        return NamedTuple{names}(map(name -> (getdata(input), ax[name]), names))
     end
     data = Vector{promote_type(map(eltype, inputs)...)}()
-    idxmap = map(merge(components...)) do (source, idx)
-        component = ComponentIndex(idx)
+    idxmap = map(merge(components...)) do (source, component)
+        selected = view(source, component.idx)
         start = length(data) + 1
-        append!(data, view(source, component.idx))
-        idx isa Union{Integer, CartesianIndex} && return start
-        return _maybe_view_axis(start:length(data), component.ax)
+        append!(data, selected)
+        if component.idx isa Union{Integer, CartesianIndex}
+            return ViewAxis(start, component.ax)
+        end
+        dest_indices = reshape(start:length(data), size(selected))
+        return ViewAxis(dest_indices, _merge_local_axis(component.ax, selected))
     end
     return ComponentArray(data, (Axis(idxmap),))
+end
+
+function _merge_local_axis(ax, selected)
+    source_axes = axes(selected)
+    idxmap = indexmap(ax)
+    # Partitioned axes describe individual record views, which already use one-based indices.
+    if all(isone ∘ first, source_axes) || ax isa PartitionedAxis || !(idxmap isa NamedTuple)
+        return ax
+    end
+
+    # A singleton second dimension makes LinearIndices count from one even for an offset vector.
+    positions = if selected isa AbstractVector
+        view(LinearIndices((only(source_axes), Base.OneTo(1))), :, 1)
+    else
+        LinearIndices(source_axes)
+    end
+    names = keys(idxmap)
+    rebased = map(names) do name
+        component = ax[name]
+        # An array selector keeps its axes here, so its own nested axis still applies.
+        return ViewAxis(Base.maybeview(positions, component.idx), component.ax)
+    end
+    return Axis(NamedTuple{names}(rebased))
 end

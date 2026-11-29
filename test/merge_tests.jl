@@ -1,4 +1,5 @@
 using ComponentArrays
+using OffsetArrays: OffsetArray
 using Test
 
 @testset "ComponentVector merge" begin
@@ -7,7 +8,8 @@ using Test
         right = ComponentVector(a = (u = 5, w = 7))
         merged = merge(left, right)
         @test keys(merged) == (:a,)
-        @test NamedTuple(merged.a) == (u = 5, w = 7)
+        @test NamedTuple(merged.a) == NamedTuple(right.a) == (u = 5, w = 7)
+        @test size(merged.a) == size(right.a)
         @test getdata(merged) == [5, 7]
         @test getaxes(merged) == (Axis(a = ViewAxis(1:2, (u = 1, w = 2))),)
     end
@@ -18,9 +20,10 @@ using Test
         merged = merge(left, right)
         @test keys(merged) == (:a, :tail, :nested, :fresh)
         @test NamedTuple(merged.a) == (u = 5.0, v = 6.0)
-        @test merged.tail == 9.0
-        @test NamedTuple(merged.nested) == (x = 10.0, y = 11.0)
-        @test merged.fresh == 8.0
+        @test merged.tail === Float64(left.tail) === 9.0
+        @test NamedTuple(merged.nested) == NamedTuple(left.nested) == (x = 10.0, y = 11.0)
+        @test size(merged.nested) == size(left.nested)
+        @test merged.fresh === right.fresh === 8.0
         @test eltype(merged) === Float64
         @test getdata(merged) == [5.0, 6.0, 9.0, 10.0, 11.0, 8.0]
         @test getaxes(merged) == (
@@ -38,9 +41,12 @@ using Test
         )
         merged = merge(left, right)
         @test keys(merged) == (:a, :matrix, :parts)
-        @test merged.matrix == [2 4; 3 5]
-        @test NamedTuple(merged.parts[1]) == (x = 6, y = 7)
-        @test NamedTuple(merged.parts[2]) == (x = 8, y = 9)
+        @test merged.a === left.a
+        @test merged.matrix == right.matrix == [2 4; 3 5]
+        @test size(merged.matrix) == size(right.matrix) == (2, 2)
+        @test size(merged.parts) == size(right.parts) == (2,)
+        @test NamedTuple(merged.parts[1]) == NamedTuple(right.parts[1]) == (x = 6, y = 7)
+        @test NamedTuple(merged.parts[2]) == NamedTuple(right.parts[2]) == (x = 8, y = 9)
         @test getdata(merged) == collect(1:9)
         @test getaxes(merged) == (
             Axis(
@@ -50,22 +56,76 @@ using Test
         )
     end
 
-    @testset "Preserve bare scalar indices" begin
-        for index in (Int32(1), UInt(1), CartesianIndex(1))
+    @testset "Preserve scalar and single-element array selections" begin
+        shape = Shaped1DAxis((1,))
+        scalars = (1, Int32(1), UInt(1), CartesianIndex(1))
+        for (index, rebased) in (
+                (1, 2), (Int32(1), 2), (UInt(1), 2),
+                (CartesianIndex(1), ViewAxis(2, shape)),
+                map(i -> (ViewAxis(i, shape), ViewAxis(2, shape)), scalars)...,
+            )
             right = ComponentVector([42], Axis(a = index))
-            merged = merge(ComponentVector(prefix = 7), right)
+            left = ComponentVector(prefix = 7)
+            merged = merge(left, right)
+            @test merged.prefix === left.prefix
             @test right.a === 42
-            @test merged.a === 42
-            @test getaxes(merged) == (Axis(prefix = 1, a = 2),)
+            @test merged.a === right.a === 42
+            @test getaxes(merged) == (Axis(prefix = 1, a = rebased),)
         end
+        right = ComponentVector(a = [42])
+        merged = merge(ComponentVector(prefix = 7), right)
+        @test merged.a == right.a == [42]
+        @test size(merged.a) == size(right.a) == (1,)
+    end
+
+    @testset "Rebase nested axes on offset backing data" begin
+        data = OffsetArray([42, 43], 0:1)
+        right = ComponentVector(
+            data, Axis(nested = ViewAxis(Base.Slice(axes(data, 1)), (x = 0, y = 1)))
+        )
+        left = ComponentVector(prefix = 7)
+        merged = merge(left, right)
+        @test merged.prefix === left.prefix
+        @test size(merged.nested) == size(right.nested) == (2,)
+        @test right.nested.x === 42
+        @test right.nested.y === 43
+        @test merged.nested.x === right.nested.x
+        @test merged.nested.y === right.nested.y
+        @test getaxes(merged) == (Axis(prefix = 1, nested = ViewAxis(2:3, (x = 1, y = 2))),)
+    end
+
+    @testset "Rebase nested slices and gathers on offset backing data" begin
+        data = OffsetArray([41, 42, 43, 44], -1:2)
+        right = ComponentVector(
+            data, Axis(
+                nested = ViewAxis(
+                    Base.Slice(axes(data, 1)),
+                    (
+                        inner = ViewAxis(Base.Slice(-1:0), (x = -1, y = 0)),
+                        reversed = 2:-2:0,
+                        matrix = ViewAxis(reshape(-1:2, 2, 2), ShapedAxis((2, 2))),
+                    )
+                )
+            )
+        )
+        merged = merge(ComponentVector(prefix = 7), right)
+        @test size(merged.nested) == size(right.nested)
+        @test size(merged.nested.inner) == size(right.nested.inner)
+        @test merged.nested.inner.x === right.nested.inner.x === 41
+        @test merged.nested.inner.y === right.nested.inner.y === 42
+        @test merged.nested.reversed == right.nested.reversed == [44, 42]
+        @test size(merged.nested.reversed) == size(right.nested.reversed) == (2,)
+        @test merged.nested.matrix == right.nested.matrix == [41 43; 42 44]
+        @test size(merged.nested.matrix) == size(right.nested.matrix) == (2, 2)
     end
 
     @testset "Empty inputs" begin
-        empty = ComponentVector{Float64}()
+        empty = ComponentVector(Float64[], (FlatAxis(),))
         vector = ComponentVector(a = 2)
         @test merge(empty) === empty
         for merged in (merge(empty, vector), merge(vector, empty))
             @test NamedTuple(merged) === (a = 2.0,)
+            @test merged.a === Float64(vector.a)
             @test getdata(merged) == [2.0]
             @test getaxes(merged) == (Axis(a = 1),)
         end
