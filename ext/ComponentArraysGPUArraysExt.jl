@@ -43,6 +43,7 @@ LinearAlgebra.norm(ca::GPUComponentArray, p::Real) = norm(getdata(ca), p)
 LinearAlgebra.rmul!(ca::GPUComponentArray, b::Number) = GPUArrays.generic_rmul!(ca, b)
 
 function LinearAlgebra.lmul!(a::Number, x::ComponentArray{T, N, <:GPUArrays.AnyGPUArray}) where {T, N}
+    isone(a) && return x
     data = getdata(x)
     data .= a .* data
     return x

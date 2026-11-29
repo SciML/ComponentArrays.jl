@@ -52,6 +52,17 @@ end
     end
 
     @testset "lmul!" begin
+        @testset "complex identity" begin
+            data = jl(Float32[Inf, 2, -Inf])
+            x = ComponentArray(data, Axis(a = 1:3))
+            component_axes = getaxes(x)
+
+            @test LinearAlgebra.lmul!(1 + 0im, x) === x
+            @test getdata(x) === data
+            @test getaxes(x) == component_axes
+            @test Array(data) == Float32[Inf, 2, -Inf]
+        end
+
         @testset "contiguous storage" begin
             data = jl(Float32[1, -3, 0.5, 4])
             x = ComponentArray(data, Axis(a = 1:2, b = 3:4))

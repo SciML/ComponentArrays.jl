@@ -195,7 +195,7 @@ end
     xaxes = getaxes(x)
 
     y = lmul!(a, x)
-    @test y == x
+    @test y === x
     @test getdata(x) ≈ a * xdata
     @test getaxes(x) == xaxes
 end
