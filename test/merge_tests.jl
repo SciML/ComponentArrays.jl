@@ -1,13 +1,20 @@
 using ComponentArrays
 using OffsetArrays: OffsetArray
-using StaticArrays: SVector
+using StaticArrays: SMatrix, SVector
 using Test
 
 @testset "ComponentVector merge" begin
+    function merge_with_axis_check(inputs...)
+        merged = merge(inputs...)
+        expected = ComponentVector(merge(map(NamedTuple, inputs)...))
+        @test getaxes(merged) == getaxes(expected)
+        return merged
+    end
+
     @testset "Replace a whole nested component" begin
         left = ComponentVector(a = (u = 1, v = 2))
         right = ComponentVector(a = (u = 5, w = 7))
-        merged = merge(left, right)
+        merged = merge_with_axis_check(left, right)
         @test keys(merged) == (:a,)
         @test NamedTuple(merged.a) == NamedTuple(right.a) == (u = 5, w = 7)
         @test size(merged.a) == size(right.a)
@@ -18,7 +25,7 @@ using Test
     @testset "Resize an existing component" begin
         left = ComponentVector(a = 1, tail = 9, nested = (x = 10, y = 11))
         right = ComponentVector(a = (u = 5.0, v = 6.0), fresh = 8)
-        merged = merge(left, right)
+        merged = merge_with_axis_check(left, right)
         @test keys(merged) == (:a, :tail, :nested, :fresh)
         @test NamedTuple(merged.a) == (u = 5.0, v = 6.0)
         @test merged.tail === Float64(left.tail) === 9.0
@@ -40,7 +47,7 @@ using Test
         right = ComponentVector(
             matrix = [2 4; 3 5], parts = [(x = 6, y = 7), (x = 8, y = 9)]
         )
-        merged = merge(left, right)
+        merged = merge_with_axis_check(left, right)
         @test keys(merged) == (:a, :matrix, :parts)
         @test merged.a === left.a
         @test merged.matrix == right.matrix == [2 4; 3 5]
@@ -60,21 +67,17 @@ using Test
     @testset "Preserve scalar and single-element array selections" begin
         shape = Shaped1DAxis((1,))
         scalars = (1, Int32(1), UInt(1), CartesianIndex(1))
-        for (index, rebased) in (
-                (1, 2), (Int32(1), 2), (UInt(1), 2),
-                (CartesianIndex(1), ViewAxis(2, shape)),
-                map(i -> (ViewAxis(i, shape), ViewAxis(2, shape)), scalars)...,
-            )
+        for index in (scalars..., map(i -> ViewAxis(i, shape), scalars)...)
             right = ComponentVector([42], Axis(a = index))
             left = ComponentVector(prefix = 7)
-            merged = merge(left, right)
+            merged = merge_with_axis_check(left, right)
             @test merged.prefix === left.prefix
             @test right.a === 42
             @test merged.a === right.a === 42
-            @test getaxes(merged) == (Axis(prefix = 1, a = rebased),)
+            @test getaxes(merged) == (Axis(prefix = 1, a = 2),)
         end
         right = ComponentVector(a = [42])
-        merged = merge(ComponentVector(prefix = 7), right)
+        merged = merge_with_axis_check(ComponentVector(prefix = 7), right)
         @test merged.a == right.a == [42]
         @test size(merged.a) == size(right.a) == (1,)
     end
@@ -85,7 +88,7 @@ using Test
             data, Axis(nested = ViewAxis(Base.Slice(axes(data, 1)), (x = 0, y = 1)))
         )
         left = ComponentVector(prefix = 7)
-        merged = merge(left, right)
+        merged = merge_with_axis_check(left, right)
         @test merged.prefix === left.prefix
         @test size(merged.nested) == size(right.nested) == (2,)
         @test right.nested.x === 42
@@ -109,8 +112,8 @@ using Test
                 )
             )
         )
-        merged = merge(ComponentVector(prefix = 7), right)
-        @test size(merged.nested) == size(right.nested)
+        merged = merge_with_axis_check(ComponentVector(prefix = 7), right)
+        @test size(merged.nested) == (8,)
         @test size(merged.nested.inner) == size(right.nested.inner)
         @test merged.nested.inner.x === right.nested.inner.x === 41
         @test merged.nested.inner.y === right.nested.inner.y === 42
@@ -134,13 +137,13 @@ using Test
                 )
                 @test right.nested.picked.x === 10
                 @test right.nested.picked.y === 40
-                merged = merge(ComponentVector(prefix = 7), right)
-                @test size(merged.nested) == size(right.nested)
+                merged = merge_with_axis_check(ComponentVector(prefix = 7), right)
+                @test size(merged.nested) == (2,)
                 @test merged.nested.picked.x === right.nested.picked.x
                 @test merged.nested.picked.y === right.nested.picked.y
-                @test collect(merged.nested.picked) == collect(right.nested.picked) == [10, 30, 40]
+                @test collect(merged.nested.picked) == [10, 40]
                 mapped = only(getaxes(merged))[:nested].ax[:picked].idx
-                @test isbits(mapped) && eltype(mapped) === Int && Tuple(mapped) == (1, 3, 4)
+                @test mapped === 1:2
             end
         end
 
@@ -160,16 +163,16 @@ using Test
                         )
                     )
                 )
-                merged = merge(ComponentVector(prefix = 7), right)
-                @test size(merged.nested) == size(right.nested)
+                merged = merge_with_axis_check(ComponentVector(prefix = 7), right)
+                @test size(merged.nested) == (4,)
                 @test merged.nested.block == right.nested.block == [20, 30]
                 @test merged.nested.picked.x === right.nested.picked.x === 50
                 @test merged.nested.picked.y === right.nested.picked.y === 10
-                @test collect(merged.nested.picked) == collect(right.nested.picked) == [50, 20, 10, 10]
+                @test collect(merged.nested.picked) == [50, 10]
                 axis = only(getaxes(merged))[:nested].ax
-                @test axis[:block].idx === 2:3
+                @test axis[:block].idx === 1:2
                 mapped = axis[:picked].idx
-                @test isbits(mapped) && Tuple(mapped) == (5, 2, 1, 1)
+                @test mapped === 3:4
             end
         end
     end
@@ -177,14 +180,14 @@ using Test
     @testset "Empty inputs" begin
         empty = ComponentVector(Float64[], (FlatAxis(),))
         vector = ComponentVector(a = 2)
-        @test merge(empty) === empty
-        for merged in (merge(empty, vector), merge(vector, empty))
+        @test merge_with_axis_check(empty) === empty
+        for merged in (merge_with_axis_check(empty, vector), merge_with_axis_check(vector, empty))
             @test NamedTuple(merged) === (a = 2.0,)
             @test merged.a === Float64(vector.a)
             @test getdata(merged) == [2.0]
             @test getaxes(merged) == (Axis(a = 1),)
         end
-        merged = merge(ComponentVector{Int}(), empty)
+        merged = merge_with_axis_check(ComponentVector{Int}(), empty)
         @test merged isa ComponentVector{Float64}
         @test isempty(getdata(merged))
         @test keys(merged) == ()
@@ -208,7 +211,7 @@ using Test
             ComponentVector{Float64}(),
         )
         for arity in 2:3, inputs in Iterators.product(ntuple(_ -> empties, arity)...)
-            merged = merge(inputs...)
+            merged = merge_with_axis_check(inputs...)
             T = promote_type(map(eltype, inputs)...)
             @test merged isa ComponentVector{T}
             @test getdata(merged) isa Vector{T}
@@ -221,7 +224,7 @@ using Test
         first = ComponentVector(a = 1, b = 2)
         second = ComponentVector(a = 3, c = 4)
         third = ComponentVector(a = 5, d = 6)
-        @test NamedTuple(merge(first, second, third)) == (a = 5, b = 2, c = 4, d = 6)
+        @test NamedTuple(merge_with_axis_check(first, second, third)) == (a = 5, b = 2, c = 4, d = 6)
     end
 
     @testset "Four inputs" begin
@@ -229,20 +232,46 @@ using Test
         second = ComponentVector(a = 3, c = 4)
         third = ComponentVector(a = 5, d = 6)
         fourth = ComponentVector(a = 7, e = 8)
-        @test NamedTuple(merge(first, second, third, fourth)) ==
+        @test NamedTuple(merge_with_axis_check(first, second, third, fourth)) ==
             (a = 7, b = 2, c = 4, d = 6, e = 8)
     end
 
     @testset "Convert directly to the final promoted type" begin
         large = Int64(2)^53 + 1
-        merged = merge(
+        merged = merge_with_axis_check(
             ComponentVector(a = large), ComponentVector(b = 0.0),
             ComponentVector(c = big"0.0")
         )
         @test eltype(merged) === BigFloat
         @test NamedTuple(merged) == (a = BigFloat(large), b = big"0.0", c = big"0.0")
         @test NamedTuple(
-            merge(ComponentVector(a = -1), ComponentVector(b = UInt(2)), ComponentVector(c = 3.0))
+            merge_with_axis_check(
+                ComponentVector(a = -1), ComponentVector(b = UInt(2)), ComponentVector(c = 3.0)
+            )
         ) === (a = -1.0, b = 2.0, c = 3.0)
+    end
+
+    @testset "KeepIndex on a merged noncontiguous component" begin
+        x = ComponentVector(
+            [11, 22, 33, 44],
+            Axis(a = ViewAxis(1:4, (b = ViewAxis(4:-2:2, Shaped1DAxis((2,))), c = 1:2:3)))
+        )
+        @test x.a[KeepIndex(1:4)].b == [44, 22]
+        merged = merge_with_axis_check(x, ComponentVector(z = 9))
+        @test merged.a[KeepIndex(1:4)].b == x.a.b == [44, 22]
+        @test merged.a[KeepIndex(1:4)].c == x.a.c == [11, 33]
+        @test getdata(merged) == [44, 22, 11, 33, 9]
+    end
+
+    @testset "vcat with a merged matrix selected by an SMatrix" begin
+        x = ComponentVector(
+            [11, 22, 33, 44],
+            Axis(matrix = ViewAxis(SMatrix{2, 2}(4, 2, 3, 1), ShapedAxis((2, 2))))
+        )
+        prefix = ComponentVector(prefix = 7)
+        @test vcat(prefix, x).matrix == [44 33; 22 11]
+        merged = merge_with_axis_check(x, ComponentVector(z = 9))
+        @test vcat(prefix, merged).matrix == x.matrix == [44 33; 22 11]
+        @test getaxes(merged) == (Axis(matrix = ViewAxis(1:4, ShapedAxis((2, 2))), z = 5),)
     end
 end

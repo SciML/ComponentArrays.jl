@@ -571,8 +571,9 @@ valkeys(ca::ComponentVector) = valkeys(getaxes(ca)[1])
 
 Merge the named components of CPU-backed vectors in the order their keys first appear.
 For duplicate keys, the entire component, including its shape and nested keys, comes
-from the rightmost input. The result uses the promoted element type of the inputs.
-Nonempty inputs must have named components.
+from the rightmost input. Multiple inputs are packed like a `ComponentVector` constructed
+from the winning named values, using the promoted element type of the inputs. A single
+input is returned unchanged. Nonempty inputs must have named components.
 
 # Examples
 
@@ -594,94 +595,35 @@ ComponentVector{Float64}(a = 1.2, h = 4.0, b = 2.3)
 """
 function Base.merge(ca::ComponentVector, others::ComponentVector...)
     inputs = (ca, others...)
-    axis_maps = map(inputs) do input
+    sources = map(inputs) do input
         idxmap = something(indexmap(only(getaxes(input))), (;))
         if isempty(idxmap) && !isempty(input)
             throw(ArgumentError("cannot merge a nonempty ComponentVector without named components"))
         end
-        return idxmap
+        return map(_ -> input, idxmap)
     end
     isempty(others) && return ca
 
-    components = map(inputs, axis_maps) do input, idxmap
-        ax = only(getaxes(input))
-        names = keys(idxmap)
-        return NamedTuple{names}(map(name -> (getdata(input), ax[name]), names))
-    end
+    winners = merge(sources...)
+    names = keys(winners)
     T = promote_type(map(eltype, inputs)...)
     data = Vector{T}()
-    idxmap = map(merge(components...)) do (source, component)
-        selected = view(source, component.idx)
-        start = length(data) + 1
-        positions = if component.idx isa Union{Integer, CartesianIndex}
-            start
-        else
-            start:(start + length(selected) - 1)
-        end
-        selector = _merge_selector(component.ax, selected, positions)
-        append!(data, selected)
-        return selector
+    indices = map(names) do name
+        value = _merge_value(getproperty(winners[name], name))
+        return last(make_idx(data, value, length(data)))
     end
-    ax = (Axis(idxmap),)
+    ax = (Axis(NamedTuple{names}(indices)),)
     return ComponentVector{T, typeof(data), typeof(ax)}(data, ax)
 end
 
-# Noncontiguous selections need immutable destination indices to be stored in an Axis.
-struct _MergeIndices{N} <: AbstractVector{Int}
-    values::NTuple{N, Int}
+# Give the constructor logical fields, since passing a ComponentVector reuses its axes.
+_merge_value(value) = value
+_merge_value(value::NamedTuple) = map(_merge_value, value)
+_merge_value(value::LazyArray) = map(_merge_value, collect(value))
+function _merge_value(value::ComponentVector)
+    names = keys(value)
+    return NamedTuple{names}(map(name -> _merge_value(getproperty(value, name)), names))
 end
-Base.size(indices::_MergeIndices) = (length(indices.values),)
-Base.IndexStyle(::Type{<:_MergeIndices}) = IndexLinear()
-Base.getindex(indices::_MergeIndices, i::Int) = indices.values[i]
-
-function _merge_selector(ax, selected, position::Int)
-    # An array-valued scalar remains a single element with its own index space.
-    return ViewAxis(position, _merge_local_axis(ax, selected[], true))
-end
-
-function _merge_selector(ax, selected, positions::AbstractArray)
-    start = isempty(positions) && !(positions isa AbstractUnitRange) ? 1 : first(positions)
-    contiguous = start:(start + length(positions) - 1)
-    indices = if positions isa AbstractUnitRange || all(splat(==), zip(positions, contiguous))
-        contiguous
-    else
-        _MergeIndices(Tuple(positions))
-    end
-    return ViewAxis(reshape(indices, size(selected)), _merge_local_axis(ax, selected, false))
-end
-
-function _merge_local_axis(ax, selected, keep_origin)
-    idxmap = indexmap(ax)
-    idxmap isa NamedTuple || return ax
-    isempty(idxmap) && return FlatAxis()
-
-    positions = if selected isa AbstractVector && firstindex(selected) == 1
-        Base.OneTo(length(selected))
-    elseif selected isa AbstractVector && !keep_origin
-        # The extra dimension makes these values one-based while retaining the source axes.
-        view(LinearIndices((axes(selected, 1), Base.OneTo(1))), :, 1)
-    else
-        LinearIndices(selected)
-    end
-
-    names = keys(idxmap)
-    normalized = map(names) do name
-        component = ax[name]
-        child = view(selected, component.idx)
-        return _merge_selector(component.ax, child, Base.maybeview(positions, component.idx))
-    end
-    return Axis(NamedTuple{names}(normalized))
-end
-
-_merge_local_axis(ax::Union{ShapedAxis, Shaped1DAxis}, _, _) = typeof(ax)()
-
-function _merge_local_axis(ax::PartitionedAxis, selected, _)
-    part_size = size(ax)
-    record = if isempty(selected)
-        shape = part_size isa Integer ? (part_size,) : part_size
-        LinearIndices(map(Base.OneTo, shape))
-    else
-        first(partition(selected, part_size))
-    end
-    return PartitionedAxis(part_size, _merge_local_axis(Axis(ax), record, false))
+function _merge_value(value::AbstractArray)
+    return eltype(value) <: Union{NamedTuple, AbstractArray} ? map(_merge_value, value) : value
 end
