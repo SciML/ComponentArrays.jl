@@ -97,6 +97,3 @@ end
 function LinearAlgebra.ldiv!(B::AbstractVecOrMat, D::Diagonal{Float64, <:ComponentArray}, A::AbstractVecOrMat)
     return ldiv!(B, Diagonal(Vector(D.diag)), A)
 end
-
-lmul!(a::Number, B::ComponentArray) = ComponentArray(lmul!(a, getdata(B)), getaxes(B))
-

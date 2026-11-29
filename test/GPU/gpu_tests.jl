@@ -50,6 +50,43 @@ end
         jlca3 = deepcopy(jlca)
         @test rmul!(jlca3, 2) == ComponentArray(jla .* 2, Axis(a = 1:2, b = 3:4))
     end
+
+    @testset "lmul!" begin
+        @testset "contiguous storage" begin
+            data = jl(Float32[1, -3, 0.5, 4])
+            x = ComponentArray(data, Axis(a = 1:2, b = 3:4))
+            component_axes = getaxes(x)
+
+            @test LinearAlgebra.lmul!(-2.0f0, x) === x
+            @test getdata(x) === data
+            @test getaxes(x) == component_axes
+            @test Array(data) == Float32[-2, 6, -1, -8]
+        end
+
+        @testset "strided view" begin
+            storage = jl(Float32[1, 10, -3, 20, 0.5, 30, 4, 40])
+            data = view(storage, 1:2:7)
+            x = ComponentArray(data, Axis(a = 1:2, b = 3:4))
+            component_axes = getaxes(x)
+
+            @test LinearAlgebra.lmul!(-2.0f0, x) === x
+            @test getdata(x) === data
+            @test getaxes(x) == component_axes
+            @test Array(storage) == Float32[-2, 10, 6, 20, -1, 30, -8, 40]
+        end
+
+        @testset "empty storage" begin
+            data = jl(Float32[])
+            x = ComponentArray(data, Axis(a = 1:0))
+            component_axes = getaxes(x)
+
+            @test LinearAlgebra.lmul!(-2.0f0, x) === x
+            @test getdata(x) === data
+            @test getaxes(x) == component_axes
+            @test isempty(data)
+        end
+    end
+
     @testset "mul!" begin
         A = jlca .* jlca'
         @test_nowarn mul!(deepcopy(A), A, A, 1, 2)
