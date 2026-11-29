@@ -4,14 +4,15 @@ using JET
 # ExplicitImports only walks an extension that is actually loaded (it resolves each
 # `[extensions]` entry through `Base.get_extension`, which is `nothing` otherwise), so
 # every weakdep is loaded here to bring the extension modules into the check.
-using GPUArrays, KernelAbstractions, Mooncake, Optimisers, Reactant, RecursiveArrayTools
+using GPUArrays, KernelAbstractions, Mooncake, OffsetArrays, Optimisers, Reactant, RecursiveArrayTools
 using ReverseDiff, SciMLBase, SymbolicIndexingInterface, Tracker, Zygote
 
 # ExplicitImports silently skips an extension that fails to load, so assert the
 # extension modules actually exist rather than trusting a green run_qa.
 @testset "Extensions loaded" begin
     exts = (
-        :ComponentArraysGPUArraysExt, :ComponentArraysKernelAbstractionsExt,
+        :ComponentArraysGPUArraysExt, :ComponentArraysGPUArraysOffsetArraysExt,
+        :ComponentArraysKernelAbstractionsExt,
         :ComponentArraysMooncakeExt, :ComponentArraysOptimisersExt,
         :ComponentArraysReactantExt, :ComponentArraysRecursiveArrayToolsExt,
         :ComponentArraysReverseDiffExt, :ComponentArraysSciMLBaseExt,
@@ -70,6 +71,11 @@ run_qa(
                 # read as non-public cross-module accesses even though they never
                 # leave the package.
                 :_getindex, :recursive_eltype,
+                # Bulk update hooks implemented in the GPU extensions.
+                :_check_update_component_storage, :_update_component_source,
+                :_update_component_storage,
+                # A full-dimension selector returned by parentindices on offset views.
+                :Slice,
                 # Tracker non-public: its whole tracked-value interface. `data`,
                 # `extract_grad!`, `istracked`, `tracker`, `Grads` and `TrackedStyle`
                 # are what an array type has to hook to be trackable, and none of them
@@ -129,6 +135,8 @@ run_qa(
             ignore = (
                 :StaticArray, :IEEEFloat, :TracedRArray, :TracedRNumber,
                 :_getindex, :recursive_eltype, :Grads, :TrackedStyle, :data,
+                # The offset GPU extension recursively normalizes parent storage.
+                :_update_component_storage,
                 :extract_grad!, :istracked, :tracker, :Broadcasted, :materialize,
                 :AsPrimal, :FData, :FriendlyTangentCache, :NoFData, :NoRData,
                 :NoTangent, :Tangent, :friendly_tangent_cache,

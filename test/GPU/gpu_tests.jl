@@ -215,3 +215,18 @@ include("../shared/offset_update_tests.jl")
     test_offset_updates(identity)
     test_offset_updates(jl)
 end
+
+@testset "Unsupported composed GPU view" begin
+    values = jl(Float32[1 3; 2 4])
+    wrapped = view(PermutedDimsArray(values, (2, 1)), :, 2)
+    gpu = ComponentVector(wrapped, Axis(x = 1:2))
+    cpu = ComponentVector(x = Float32[9, 8])
+    unsupported = ArgumentError(
+        "Unsupported GPU-backed storage in update_component_array. Use a GPU array or a view with bulk-copy support."
+    )
+
+    @test_throws unsupported update_component_array(cpu, gpu)
+    @test_throws unsupported update_component_array(gpu, ComponentVector())
+    @test Array(values) == Float32[1 3; 2 4]
+    @test getdata(cpu) == Float32[9, 8]
+end

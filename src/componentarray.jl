@@ -582,6 +582,9 @@ Shape compatibility uses the stored component shape, since construction flattens
 A record-array update containing only empty fields requires a zero-width destination
 partition because the flat layout omits the record count for zero-width partitions.
 
+GPU-backed inputs use native GPU arrays, GPU views with bulk-copy support, or
+offset wrappers over that storage. Other GPU-backed wrappers raise an `ArgumentError`.
+
 # Example
 ```jldoctest
 julia> default = ComponentVector(sig = (mu = 1.0, sigma = 2.0), bg = 3.0);
@@ -594,8 +597,9 @@ ComponentVector{Float64}(sig = (mu = 1.1, sigma = 2.0), bg = 3.3)
 """
 function update_component_array(default::ComponentVector, update::ComponentVector)
     data = getdata(default)
+    source = _bulk_update_storage(data)
     result_data = similar(data)
-    copyto!(_update_component_storage(result_data), _update_component_storage(data))
+    copyto!(_bulk_update_storage(result_data), source)
     component_axes = getaxes(default)
     result = ComponentVector{eltype(data), typeof(result_data), typeof(component_axes)}(
         result_data, component_axes
@@ -651,23 +655,18 @@ function _update_component!(dest, src, key)
     end
     size(dest) == size(src) || throw(ArgumentError("Incompatible shape for component $key"))
     # Normalize storage after resolving the logical component views.
-    dest_storage = _update_component_storage(dest)
-    source = _update_component_source(dest_storage, _update_component_storage(src))
+    dest_storage = _bulk_update_storage(dest)
+    source = _update_component_source(dest_storage, _bulk_update_storage(src))
     copyto!(dest_storage, firstindex(dest_storage), source, firstindex(source), length(dest_storage))
     return nothing
 end
 
 _update_component_source(dest, src) = src
 _update_component_storage(data) = data
+_check_update_component_storage(data) = nothing
 
-function _shift_update_index(index, offsets)
-    shift = only(offsets)
-    return iszero(shift) ? index : index .+ shift
-end
-_shift_update_index(index::Colon, _) = index
-function _shift_update_index(index::CartesianIndex, offsets)
-    return all(iszero, offsets) ? index : index + CartesianIndex(offsets)
-end
-function _shift_update_index(index::AbstractArray{<:CartesianIndex}, offsets)
-    return all(iszero, offsets) ? index : index .+ Ref(CartesianIndex(offsets))
+function _bulk_update_storage(data)
+    storage = _update_component_storage(data)
+    _check_update_component_storage(storage)
+    return storage
 end

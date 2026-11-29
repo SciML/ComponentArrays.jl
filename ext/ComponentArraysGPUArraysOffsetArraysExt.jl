@@ -1,6 +1,6 @@
 module ComponentArraysGPUArraysOffsetArraysExt
 
-using ComponentArrays: ComponentArrays, _update_component_storage, _shift_update_index
+using ComponentArrays: ComponentArrays, _update_component_storage
 using OffsetArrays: OffsetArray, no_offset_view
 
 ComponentArrays._update_component_storage(data::OffsetArray) = _update_component_storage(parent(data))
@@ -23,14 +23,30 @@ end
 _shift_view_indices(::Tuple{}, _) = ()
 function _shift_view_indices(indices::Tuple, offsets)
     index = first(indices)
-    current, remaining = Base.IteratorsMD.split(offsets, Val(length(Base.index_ndims(index))))
-    return (_shift_view_index(index, current), _shift_view_indices(Base.tail(indices), remaining)...)
+    width = _view_index_width(index)
+    current = offsets[1:width]
+    remaining = offsets[(width + 1):end]
+    return (_shift_view_index(index, current), _shift_view_indices(indices[2:end], remaining)...)
 end
 
-_shift_view_index(index, offsets) = no_offset_view(_shift_update_index(index, offsets))
-_shift_view_index(index::CartesianIndex, offsets) = _shift_update_index(index, offsets)
+_view_index_width(index) = 1
+_view_index_width(index::Union{CartesianIndex{N}, AbstractArray{CartesianIndex{N}}}) where {N} = N
+
+function _shift_view_index(index, offsets)
+    shift = only(offsets)
+    return no_offset_view(iszero(shift) ? index : index .+ shift)
+end
+
+function _shift_view_index(index::CartesianIndex, offsets)
+    return index + CartesianIndex(offsets)
+end
+
+function _shift_view_index(index::AbstractArray{<:CartesianIndex}, offsets)
+    return no_offset_view(all(iszero, offsets) ? index : index .+ Ref(CartesianIndex(offsets)))
+end
+
 function _shift_view_index(index::Base.Slice, offsets)
-    return _shift_update_index(first(index):last(index), offsets)
+    return _shift_view_index(first(index):last(index), offsets)
 end
 
 end

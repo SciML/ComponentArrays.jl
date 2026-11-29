@@ -3,6 +3,7 @@ module ComponentArraysGPUArraysExt
 using ComponentArrays
 using LinearAlgebra: LinearAlgebra, dot, mul!, norm
 using GPUArrays: GPUArrays, AbstractGPUArray
+using KernelAbstractions: get_backend
 using ComponentArrays: recursive_eltype
 using Adapt: adapt
 
@@ -15,6 +16,24 @@ const GPUComponentVecorMat{
     T, Ax,
 } = Union{GPUComponentVector{T, Ax}, GPUComponentMatrix{T, Ax}}
 
+function ComponentArrays._check_update_component_storage(data::AbstractArray)
+    data isa GPUArrays.AnyGPUArray && return nothing
+    storage = data
+    while true
+        backing = parent(storage)
+        backing isa AbstractArray && backing !== storage || return nothing
+        if backing isa GPUArrays.AnyGPUArray
+            throw(
+                ArgumentError(
+                    "Unsupported GPU-backed storage in update_component_array. Use a GPU array or a view with bulk-copy support."
+                )
+            )
+        end
+        storage = backing
+    end
+    return
+end
+
 ComponentArrays._update_component_source(dest, src::GPUArrays.AnyGPUArray) = Array(src)
 
 function ComponentArrays._update_component_source(dest::GPUArrays.AnyGPUArray, src)
@@ -26,7 +45,7 @@ function ComponentArrays._update_component_source(
         dest::GPUArrays.AnyGPUArray, src::GPUArrays.AnyGPUArray
     )
     staged = similar(dest, size(src))
-    source = GPUArrays.get_backend(staged) == GPUArrays.get_backend(src) ? src : Array(src)
+    source = get_backend(staged) == get_backend(src) ? src : Array(src)
     return copyto!(staged, source)
 end
 
