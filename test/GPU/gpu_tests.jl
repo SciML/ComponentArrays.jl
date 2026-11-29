@@ -122,6 +122,18 @@ end
             @test Array(storage) == Float32[-2, 10, 6, 20, -1, 30, -8, 40]
         end
 
+        @testset "stepped BigInt view" begin
+            expected = Float32[1, 2, 3]
+            storage = jl(expected)
+            indices = big(1):big(2):big(3)
+            x = ComponentArray(view(storage, indices), Axis(a = 1:2))
+            LinearAlgebra.lmul!(-2.0f0, view(expected, indices))
+
+            @test (JLArrays.@allowscalar LinearAlgebra.lmul!(-2.0f0, x)) === x
+            @test Array(storage) == expected
+            @test_throws "Scalar indexing is disallowed" LinearAlgebra.lmul!(-2.0f0, x)
+        end
+
         @testset "reshaped strided view" begin
             storage = jl(Float32[1, 10, -3, 20, 0.5, 30, 4, 40])
             data = reshape(view(storage, 1:2:7), 2, 2)
@@ -190,6 +202,7 @@ end
                 data = view(storage, indices)
                 x = ComponentArray(data, Axis(a = eachindex(indices)))
 
+                @test_throws "Scalar indexing is disallowed" LinearAlgebra.lmul!(-1.0f0, x)
                 result = JLArrays.@allowscalar LinearAlgebra.lmul!(-1.0f0, x)
                 @test result === x
                 @test Array(storage) == Float32[-1, 2]

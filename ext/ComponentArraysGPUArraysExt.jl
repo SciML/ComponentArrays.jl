@@ -50,8 +50,8 @@ const UniqueGPUIndex = Union{
 
 has_unique_gpu_indices(::Type) = false
 has_unique_gpu_indices(::Type{<:AbstractGPUArray}) = true
-has_unique_gpu_indices(::Type{<:SubArray{T, N, P, <:Tuple{Vararg{UniqueGPUIndex}}}}) where {T, N, P} =
-    has_unique_gpu_indices(P)
+has_unique_gpu_indices(::Type{<:SubArray{T, N, P, I}}) where {T, N, P, I <: Tuple{Vararg{UniqueGPUIndex}}} =
+    isbitstype(I) && has_unique_gpu_indices(P)
 has_unique_gpu_indices(::Type{<:Base.ReshapedArray{T, N, P}}) where {T, N, P} =
     has_unique_gpu_indices(P)
 
@@ -74,7 +74,8 @@ end
     LinearAlgebra.lmul!(a::Number, x::ComponentArray)
 
 Scale GPU-backed `x` in place and return it. The bulk path supports dense GPU
-arrays and their uniquely indexed views and reshapes covered by `AnyGPUArray`.
+arrays, views with unique destination indices and bits-typed index tuples, and
+reshapes of eligible storage covered by `AnyGPUArray`.
 
 Bulk scaling of `Bool` or built-in signed or unsigned integer storage up to 64
 bits requires a scalar of the same type. For `Float16`, `Float32`, `Float64`, and
