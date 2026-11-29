@@ -33,6 +33,39 @@ end
 end
 
 @testset "Linear Algebra" begin
+    @testset "sum!" begin
+        data = jl([2 3; -1 4; -2 -5])
+        source = ComponentMatrix(data, Axis(rows = 1:3), Axis(a = 1, b = 2))
+
+        for A in (data, source), mapped in (false, true), init in (nothing, true, false)
+            @testset "source=$(typeof(A)), mapped=$mapped, init=$init" begin
+                expected = mapped ? [9 50] : [-1 2]
+                if init === false
+                    expected += [7 11]
+                end
+                args = mapped ? (abs2,) : ()
+                kwargs = init === nothing ? (;) : (; init)
+
+                r = ComponentMatrix(jl([7 11]), Axis(total = 1), Axis(a = 1, b = 2))
+                result = sum!(args..., r, A; kwargs...)
+                same_destination = result === r
+                @test same_destination
+                @test Array(getdata(r)) == expected
+                @test Array(getdata(result[:, :a])) == expected[:, 1]
+            end
+        end
+
+        r = jl([7 11])
+        @test sum!(r, source) === r
+        @test Array(r) == [-1 2]
+
+        column = ComponentVector(jl([0, 0, 0]), Axis(totals = 1:3))
+        result = sum!(column, data)
+        same_destination = result === column
+        @test same_destination
+        @test Array(column.totals) == [5, 3, -7]
+    end
+
     @testset "fill!" begin
         jlca2 = deepcopy(jlca)
         jlca2 = fill!(jlca2, 2)

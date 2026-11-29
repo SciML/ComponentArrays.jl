@@ -58,7 +58,7 @@ Base.count(pred::Function, A::GPUComponentArray; dims=:, init=0) =
     mapreduce(pred, Base.add_sum, getdata(A); init=init, dims=dims)
 
 # avoid calling into `initarray!`
-for (fname, op) in [(:sum, :(Base.add_sum)), (:prod, :(Base.mul_prod)),
+for (fname, op) in [(:prod, :(Base.mul_prod)),
                     (:maximum, :(Base.max)), (:minimum, :(Base.min)),
                     (:all, :&),              (:any, :|)]
     fname! = Symbol(fname, '!')
