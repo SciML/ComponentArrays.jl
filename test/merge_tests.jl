@@ -99,15 +99,15 @@ using Test
     end
 
     @testset "Rebase nested slices and gathers on offset backing data" begin
-        data = OffsetArray([41, 42, 43, 44], -1:2)
+        data = OffsetArray([41, 42, 42, 43, 44, 41, 42, 43, 44], -1:7)
         right = ComponentVector(
             data, Axis(
                 nested = ViewAxis(
                     Base.Slice(axes(data, 1)),
                     (
                         inner = ViewAxis(Base.Slice(-1:0), (x = -1, y = 0)),
-                        reversed = 2:-2:0,
-                        matrix = ViewAxis(reshape(-1:2, 2, 2), ShapedAxis((2, 2))),
+                        reversed = 3:-2:1,
+                        matrix = ViewAxis(reshape(4:7, 2, 2), ShapedAxis((2, 2))),
                     )
                 )
             )
@@ -323,5 +323,24 @@ using Test
         wrapped = ComponentVector([[10, 20]], Axis(sub = ViewAxis(1, (label = 1,))))
         @test wrapped.sub.label === 10
         @test_throws ArgumentError merge(wrapped, wrapped)
+    end
+
+    @testset "Reject overlapping selections in winning nested fields" begin
+        aliased = ComponentVector([42], Axis(a = ViewAxis(1:1, (u = 1, v = 1))))
+        @test size(aliased.a) == (1,)
+        aliased.a.u = 43
+        @test aliased.a.v === 43
+        replaced = ComponentVector(a = (old = 99,))
+        @test_throws ArgumentError merge(replaced, aliased)
+
+        overlapping = ComponentVector([10, 20, 30], Axis(a = ViewAxis(1:3, (u = 1:2, v = 2:3))))
+        @test_throws ArgumentError merge(replaced, overlapping)
+
+        # The names have distinct local indices, but the gather repeats a source slot.
+        gathered = ComponentVector([42], Axis(a = ViewAxis(SVector(1, 1), (u = 1, v = 2))))
+        @test_throws ArgumentError merge(replaced, gathered)
+
+        @test merge(aliased) === aliased
+        @test merge_with_axis_check(aliased, replaced) == replaced
     end
 end
