@@ -15,8 +15,19 @@ const GPUComponentVecorMat{
     T, Ax,
 } = Union{GPUComponentVector{T, Ax}, GPUComponentMatrix{T, Ax}}
 
-function ComponentArrays._update_component_source(dest, src::GPUArrays.AnyGPUArray)
-    return dest isa GPUArrays.AnyGPUArray ? src : Array(src)
+ComponentArrays._update_component_source(dest, src::GPUArrays.AnyGPUArray) = Array(src)
+
+function ComponentArrays._update_component_source(dest::GPUArrays.AnyGPUArray, src)
+    host = src isa Array ? src : collect(src)
+    return copyto!(similar(dest, size(src)), host)
+end
+
+function ComponentArrays._update_component_source(
+        dest::GPUArrays.AnyGPUArray, src::GPUArrays.AnyGPUArray
+    )
+    staged = similar(dest, size(src))
+    source = GPUArrays.get_backend(staged) == GPUArrays.get_backend(src) ? src : Array(src)
+    return copyto!(staged, source)
 end
 
 @static if pkgversion(GPUArrays) < v"11"

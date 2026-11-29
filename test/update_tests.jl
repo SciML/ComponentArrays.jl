@@ -93,6 +93,24 @@ using Test
         @test getdata(update) == [9, 8]
     end
 
+    @testset "Zero-width record updates" begin
+        default = ComponentVector(block = [(a = Int[],), (a = Int[],)], tail = 1)
+        update = ComponentVector(block = [(a = Int[],), (a = Int[],)], tail = 9)
+        result = update_component_array(default, update)
+
+        @test getdata(result) == [9]
+        @test getaxes(result) == getaxes(default)
+        @test eltype(result) === eltype(default)
+        @test getdata(default) == [1]
+        @test getdata(update) == [9]
+
+        partial = ComponentVector(block = [(a = Int[], unused = Int[]), (a = Int[], unused = Int[])])
+        @test getdata(update_component_array(default, partial)) == [1]
+
+        wrong_shape = ComponentVector(block = [(a = zeros(Int, 0, 2),), (a = zeros(Int, 0, 2),)])
+        @test_throws ArgumentError update_component_array(default, wrong_shape)
+    end
+
     @testset "Writable update results" begin
         named = ComponentVector(block = (a = 1, b = 2), other = 3)
         update = ComponentVector(block = (b = 9,))

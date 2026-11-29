@@ -104,16 +104,33 @@ end
                 @testset "Update with $(length(update)) values" begin
                     backed_default = ComponentVector(device_default(getdata(default)), getaxes(default))
                     backed_update = ComponentVector(device_update(getdata(update)), getaxes(update))
+                    before_default = copy(getdata(backed_default))
+                    before_update = copy(getdata(backed_update))
                     result = update_component_array(backed_default, backed_update)
 
                     @test Array(getdata(result)) == expected
                     @test typeof(getdata(result)) === typeof(getdata(backed_default))
                     @test getaxes(result) == getaxes(backed_default)
                     @test eltype(result) === eltype(backed_default)
-                    @test Array(getdata(backed_default)) == getdata(default)
-                    @test Array(getdata(backed_update)) == getdata(update)
+                    @test Array(getdata(backed_default)) == Array(before_default)
+                    @test Array(getdata(backed_update)) == Array(before_update)
                 end
             end
+        end
+    end
+end
+
+
+@testset "Stage array updates on GPU storage" begin
+    dest = jl(Float32[1, 2, 3])
+    dest_view = view(dest, 2:3)
+
+    for device_update in (identity, jl)
+        @testset "$device_update source" begin
+            src = view(device_update([7.0, 8.0, 9.0]), 2:3)
+            staged = ComponentArrays._update_component_source(dest_view, src)
+            @test typeof(staged) === typeof(dest)
+            @test Array(staged) == Float32[8, 9]
         end
     end
 end
