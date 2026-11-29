@@ -55,11 +55,34 @@ has_unique_gpu_indices(::Type{<:SubArray{T, N, P, <:Tuple{Vararg{UniqueGPUIndex}
 has_unique_gpu_indices(::Type{<:Base.ReshapedArray{T, N, P}}) where {T, N, P} =
     has_unique_gpu_indices(P)
 
+const LmulFloat = Union{Float16, Float32, Float64}
+const LmulInteger = Union{Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64}
+const LmulReal = Union{LmulFloat, LmulInteger}
+
 function can_broadcast_lmul(a::Number, data::AbstractArray{T}) where {T}
+    isbitstype(T) || return false
+    if T <: Union{Bool, LmulInteger}
+        typeof(a) === T || return false
+    else
+        T <: Union{LmulFloat, Complex{<:LmulFloat}} || return false
+        a isa Union{Bool, LmulReal, Complex{<:LmulReal}} || return false
+    end
     return has_unique_gpu_indices(typeof(data)) && isbits(a) && promote_type(T, typeof(a)) === T
 end
 
-# Broadcast supports dense GPU arrays and their uniquely indexed views and reshapes covered by AnyGPUArray.
+"""
+    LinearAlgebra.lmul!(a::Number, x::ComponentArray)
+
+Scale GPU-backed `x` in place and return it. The bulk path supports dense GPU
+arrays and their uniquely indexed views and reshapes covered by `AnyGPUArray`.
+
+Bulk scaling of `Bool` or built-in signed or unsigned integer storage up to 64
+bits requires a scalar of the same type. For `Float16`, `Float32`, `Float64`, and
+their complex counterparts, the scalar may also be a built-in real or complex
+number over these floating-point or integer types, or a `Bool`, when promotion
+preserves the storage element type. Other inputs use Julia's generic `lmul!` and
+its scalar-indexing rules.
+"""
 function LinearAlgebra.lmul!(a::Number, x::ComponentArray{T, N, <:GPUArrays.AnyGPUArray}) where {T, N}
     data = getdata(x)
     can_broadcast_lmul(a, data) || return invoke(LinearAlgebra.lmul!, Tuple{Number, AbstractArray}, a, x)

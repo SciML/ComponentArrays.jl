@@ -154,6 +154,21 @@ end
             @test Array(data) == expected
         end
 
+        @testset "checked arithmetic with $(typeof(scalar))" for (scalar, first_value, other_value, exception) in (
+                (Complex{Bool}(true, true), Complex{Bool}(true, true), Complex{Bool}(true, false), InexactError),
+                (2 // 1, typemax(Int) // 1, 1 // 1, OverflowError),
+            )
+            input = [first_value; fill(other_value, 100_000)]
+            expected = copy(input)
+            data = jl(input)
+            x = ComponentArray(data, Axis(a = eachindex(input)))
+
+            @test_throws exception LinearAlgebra.lmul!(scalar, expected)
+            @test expected == input
+            @test_throws exception (JLArrays.@allowscalar LinearAlgebra.lmul!(scalar, x))
+            @test Array(data) == expected
+        end
+
         @testset "BigFloat scaling" begin
             scalar = big"2.0"
             expected = Float32[1, 2]
