@@ -61,6 +61,10 @@ end
         @test sum!(r, source) === r
         @test Array(r) == [-1 2]
 
+        r = jl([7 11])
+        @test sum!(abs2, r, source; init = false) === r
+        @test Array(r) == [16 61]
+
         column = ComponentVector(jl([0, 0, 0]), Axis(totals = 1:3))
         result = sum!(column, data)
         same_destination = result === column
