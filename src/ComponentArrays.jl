@@ -2,13 +2,15 @@ module ComponentArrays
 
 import ChainRulesCore
 import StaticArrayInterface, ArrayInterface, Functors
+import ConstructionBase
+import Adapt
 
-using LinearAlgebra
-using StaticArraysCore: StaticArray, SArray, SVector, SMatrix
+using LinearAlgebra: LinearAlgebra, Adjoint, Cholesky, ColumnNorm, Diagonal, I, LU,
+    NoPivot, RowMaximum, RowNonZero, Transpose, UniformScaling, axpby!, axpy!, ldiv!
+using StaticArraysCore: StaticArray, SArray, SVector
 
 const FlatIdx = Union{Integer, CartesianIndex, CartesianIndices, AbstractArray{<:Integer}}
 const FlatOrColonIdx = Union{FlatIdx, Colon}
-
 
 include("utils.jl")
 export fastindices # Deprecated
@@ -16,7 +18,7 @@ export fastindices # Deprecated
 include("lazyarray.jl")
 
 include("axis.jl")
-export AbstractAxis, Axis, PartitionedAxis, ShapedAxis, ViewAxis, FlatAxis
+export AbstractAxis, Axis, PartitionedAxis, ShapedAxis, Shaped1DAxis, ViewAxis, FlatAxis
 
 include("componentarray.jl")
 export ComponentArray, ComponentVector, ComponentMatrix, getaxes, getdata, valkeys
@@ -52,9 +54,8 @@ include("compat/chainrulescore.jl")
 include("compat/static_arrays.jl")
 export @static_unpack
 
-import PackageExtensionCompat: @require_extensions
-function __init__()
-    @require_extensions
-end
+include("compat/functors.jl")
+
+include("precompile.jl")
 
 end
