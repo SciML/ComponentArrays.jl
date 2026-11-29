@@ -66,7 +66,8 @@ end
             end
 
             if cpu_result isa InexactError
-                @test_throws "InexactError" LinearAlgebra.lmul!(scalar, x)
+                @test_throws "Scalar indexing is disallowed" LinearAlgebra.lmul!(scalar, x)
+                @test_throws InexactError (JLArrays.@allowscalar LinearAlgebra.lmul!(scalar, x))
             else
                 @test LinearAlgebra.lmul!(scalar, x) === x
             end
@@ -139,6 +140,32 @@ end
             @test getdata(x) === data
             @test getaxes(x) == component_axes
             @test isempty(data)
+        end
+
+        @testset "inexact integer scaling" begin
+            input = [1; fill(2, 100_000)]
+            expected = copy(input)
+            data = jl(input)
+            x = ComponentArray(data, Axis(a = eachindex(input)))
+
+            @test_throws InexactError LinearAlgebra.lmul!(0.5f0, expected)
+            @test expected == input
+            @test_throws InexactError (JLArrays.@allowscalar LinearAlgebra.lmul!(0.5f0, x))
+            @test Array(data) == expected
+        end
+
+        @testset "BigFloat scaling" begin
+            scalar = big"2.0"
+            expected = Float32[1, 2]
+            data = jl(expected)
+            x = ComponentArray(data, Axis(a = 1:2))
+            LinearAlgebra.lmul!(scalar, expected)
+
+            gpu_ext = Base.get_extension(ComponentArrays, :ComponentArraysGPUArraysExt)
+            @test !gpu_ext.can_broadcast_lmul(scalar, data)
+            @test (JLArrays.@allowscalar LinearAlgebra.lmul!(scalar, x)) === x
+            @test Array(data) == expected
+            @test_throws "Scalar indexing is disallowed" LinearAlgebra.lmul!(scalar, x)
         end
 
         @testset "repeated indices" begin
