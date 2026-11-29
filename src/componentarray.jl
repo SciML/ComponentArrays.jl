@@ -608,39 +608,80 @@ function Base.merge(ca::ComponentVector, others::ComponentVector...)
         names = keys(idxmap)
         return NamedTuple{names}(map(name -> (getdata(input), ax[name]), names))
     end
-    data = Vector{promote_type(map(eltype, inputs)...)}()
+    T = promote_type(map(eltype, inputs)...)
+    data = Vector{T}()
     idxmap = map(merge(components...)) do (source, component)
         selected = view(source, component.idx)
         start = length(data) + 1
-        append!(data, selected)
-        if component.idx isa Union{Integer, CartesianIndex}
-            return ViewAxis(start, component.ax)
+        positions = if component.idx isa Union{Integer, CartesianIndex}
+            start
+        else
+            start:(start + length(selected) - 1)
         end
-        dest_indices = reshape(start:length(data), size(selected))
-        return ViewAxis(dest_indices, _merge_local_axis(component.ax, selected))
+        selector = _merge_selector(component.ax, selected, positions)
+        append!(data, selected)
+        return selector
     end
-    return ComponentArray(data, (Axis(idxmap),))
+    ax = (Axis(idxmap),)
+    return ComponentVector{T, typeof(data), typeof(ax)}(data, ax)
 end
 
-function _merge_local_axis(ax, selected)
-    source_axes = axes(selected)
+# Noncontiguous selections need immutable destination indices to be stored in an Axis.
+struct _MergeIndices{N} <: AbstractVector{Int}
+    values::NTuple{N, Int}
+end
+Base.size(indices::_MergeIndices) = (length(indices.values),)
+Base.IndexStyle(::Type{<:_MergeIndices}) = IndexLinear()
+Base.getindex(indices::_MergeIndices, i::Int) = indices.values[i]
+
+function _merge_selector(ax, selected, position::Int)
+    # An array-valued scalar remains a single element with its own index space.
+    return ViewAxis(position, _merge_local_axis(ax, selected[], true))
+end
+
+function _merge_selector(ax, selected, positions::AbstractArray)
+    start = isempty(positions) && !(positions isa AbstractUnitRange) ? 1 : first(positions)
+    contiguous = start:(start + length(positions) - 1)
+    indices = if positions isa AbstractUnitRange || all(splat(==), zip(positions, contiguous))
+        contiguous
+    else
+        _MergeIndices(Tuple(positions))
+    end
+    return ViewAxis(reshape(indices, size(selected)), _merge_local_axis(ax, selected, false))
+end
+
+function _merge_local_axis(ax, selected, keep_origin)
     idxmap = indexmap(ax)
-    # Partitioned axes describe individual record views, which already use one-based indices.
-    if all(isone ∘ first, source_axes) || ax isa PartitionedAxis || !(idxmap isa NamedTuple)
-        return ax
+    idxmap isa NamedTuple || return ax
+    isempty(idxmap) && return FlatAxis()
+
+    positions = if selected isa AbstractVector && firstindex(selected) == 1
+        Base.OneTo(length(selected))
+    elseif selected isa AbstractVector && !keep_origin
+        # The extra dimension makes these values one-based while retaining the source axes.
+        view(LinearIndices((axes(selected, 1), Base.OneTo(1))), :, 1)
+    else
+        LinearIndices(selected)
     end
 
-    # A singleton second dimension makes LinearIndices count from one even for an offset vector.
-    positions = if selected isa AbstractVector
-        view(LinearIndices((only(source_axes), Base.OneTo(1))), :, 1)
-    else
-        LinearIndices(source_axes)
-    end
     names = keys(idxmap)
-    rebased = map(names) do name
+    normalized = map(names) do name
         component = ax[name]
-        # An array selector keeps its axes here, so its own nested axis still applies.
-        return ViewAxis(Base.maybeview(positions, component.idx), component.ax)
+        child = view(selected, component.idx)
+        return _merge_selector(component.ax, child, Base.maybeview(positions, component.idx))
     end
-    return Axis(NamedTuple{names}(rebased))
+    return Axis(NamedTuple{names}(normalized))
+end
+
+_merge_local_axis(ax::Union{ShapedAxis, Shaped1DAxis}, _, _) = typeof(ax)()
+
+function _merge_local_axis(ax::PartitionedAxis, selected, _)
+    part_size = size(ax)
+    record = if isempty(selected)
+        shape = part_size isa Integer ? (part_size,) : part_size
+        LinearIndices(map(Base.OneTo, shape))
+    else
+        first(partition(selected, part_size))
+    end
+    return PartitionedAxis(part_size, _merge_local_axis(Axis(ax), record, false))
 end

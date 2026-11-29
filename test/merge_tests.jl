@@ -1,5 +1,6 @@
 using ComponentArrays
 using OffsetArrays: OffsetArray
+using StaticArrays: SVector
 using Test
 
 @testset "ComponentVector merge" begin
@@ -119,6 +120,60 @@ using Test
         @test size(merged.nested.matrix) == size(right.nested.matrix) == (2, 2)
     end
 
+    @testset "Normalize nested masks and index vectors" begin
+        values = [10, 20, 30, 40, 50]
+        mask = SVector(true, false, true, true, false)
+        for (data, selector) in ((values, mask), (OffsetArray(values, 0:4), OffsetArray(mask, 0:4)))
+            @testset "Boolean mask with first index $(firstindex(data))" begin
+                right = ComponentVector(
+                    data, Axis(
+                        nested = ViewAxis(
+                            Base.Slice(axes(data, 1)), (picked = ViewAxis(selector, (x = 1, y = 3)),)
+                        )
+                    )
+                )
+                @test right.nested.picked.x === 10
+                @test right.nested.picked.y === 40
+                merged = merge(ComponentVector(prefix = 7), right)
+                @test size(merged.nested) == size(right.nested)
+                @test merged.nested.picked.x === right.nested.picked.x
+                @test merged.nested.picked.y === right.nested.picked.y
+                @test collect(merged.nested.picked) == collect(right.nested.picked) == [10, 30, 40]
+                mapped = only(getaxes(merged))[:nested].ax[:picked].idx
+                @test isbits(mapped) && eltype(mapped) === Int && Tuple(mapped) == (1, 3, 4)
+            end
+        end
+
+        for data in (values, OffsetArray(values, 0:4))
+            @testset "Index vectors with first index $(firstindex(data))" begin
+                origin = firstindex(data)
+                right = ComponentVector(
+                    data, Axis(
+                        nested = ViewAxis(
+                            Base.Slice(axes(data, 1)),
+                            (
+                                block = ViewAxis(SVector(origin + 1, origin + 2), Shaped1DAxis((2,))),
+                                picked = ViewAxis(
+                                    SVector(origin + 4, origin + 1, origin, origin), (x = 1, y = 3)
+                                ),
+                            )
+                        )
+                    )
+                )
+                merged = merge(ComponentVector(prefix = 7), right)
+                @test size(merged.nested) == size(right.nested)
+                @test merged.nested.block == right.nested.block == [20, 30]
+                @test merged.nested.picked.x === right.nested.picked.x === 50
+                @test merged.nested.picked.y === right.nested.picked.y === 10
+                @test collect(merged.nested.picked) == collect(right.nested.picked) == [50, 20, 10, 10]
+                axis = only(getaxes(merged))[:nested].ax
+                @test axis[:block].idx === 2:3
+                mapped = axis[:picked].idx
+                @test isbits(mapped) && Tuple(mapped) == (5, 2, 1, 1)
+            end
+        end
+    end
+
     @testset "Empty inputs" begin
         empty = ComponentVector(Float64[], (FlatAxis(),))
         vector = ComponentVector(a = 2)
@@ -144,6 +199,22 @@ using Test
         @test_throws ArgumentError merge(named, unnamed)
         @test_throws ArgumentError merge(unnamed, unnamed)
         @test_throws ArgumentError merge(named, named, unnamed)
+    end
+
+    @testset "Promote all combinations of empty element types" begin
+        empties = (
+            ComponentVector(view(Any[], 1:0), (FlatAxis(),)),
+            ComponentVector{Int}(),
+            ComponentVector{Float64}(),
+        )
+        for arity in 2:3, inputs in Iterators.product(ntuple(_ -> empties, arity)...)
+            merged = merge(inputs...)
+            T = promote_type(map(eltype, inputs)...)
+            @test merged isa ComponentVector{T}
+            @test getdata(merged) isa Vector{T}
+            @test isempty(merged)
+            @test getaxes(merged) == (FlatAxis(),)
+        end
     end
 
     @testset "Three inputs" begin
