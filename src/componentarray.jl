@@ -571,9 +571,15 @@ valkeys(ca::ComponentVector) = valkeys(getaxes(ca)[1])
 
 Merge the named components of CPU-backed vectors in the order their keys first appear.
 For duplicate keys, the entire component, including its shape and nested keys, comes
-from the rightmost input. Multiple inputs are packed like a `ComponentVector` constructed
-from the winning named values, using the promoted element type of the inputs. A single
-input is returned unchanged. Nonempty inputs must have named components.
+from the rightmost input. Multiple inputs repack the winning fields into contiguous
+storage using the promoted element type of the inputs. A single input is returned
+unchanged. Nonempty inputs must have named components.
+
+Supported components include scalar slots, flat and shaped arrays, nested named vectors,
+and uniform partitions of vector selections with a positive integer width. Partition
+records must keep their width when repacked, including the layouts of empty partitions.
+Scalar selectors with nested metadata and scalars that contain arrays or named containers
+raise `ArgumentError`.
 
 # Examples
 
@@ -609,21 +615,78 @@ function Base.merge(ca::ComponentVector, others::ComponentVector...)
     T = promote_type(map(eltype, inputs)...)
     data = Vector{T}()
     indices = map(names) do name
-        value = _merge_value(getproperty(winners[name], name))
-        return last(make_idx(data, value, length(data)))
+        source = winners[name]
+        return _merge_pack_component!(data, getdata(source), only(getaxes(source))[name], 0)
     end
     ax = (Axis(NamedTuple{names}(indices)),)
     return ComponentVector{T, typeof(data), typeof(ax)}(data, ax)
 end
 
-# Give the constructor logical fields, since passing a ComponentVector reuses its axes.
-_merge_value(value) = value
-_merge_value(value::NamedTuple) = map(_merge_value, value)
-_merge_value(value::LazyArray) = map(_merge_value, collect(value))
-function _merge_value(value::ComponentVector)
-    names = keys(value)
-    return NamedTuple{names}(map(name -> _merge_value(getproperty(value, name)), names))
+function _merge_pack_component!(data, source, component, offset)
+    start = length(data) - offset + 1
+    if component.idx isa Union{Integer, CartesianIndex}
+        value = source[component.idx]
+        if !(component.ax isa Union{NullAxis, FlatAxis, Shaped1DAxis}) ||
+                value isa Union{AbstractArray, NamedTuple, AbstractDict}
+            throw(ArgumentError("merge requires scalar selectors to select a single scalar without nested metadata"))
+        end
+        push!(data, value)
+        return start
+    end
+
+    ax = _merge_pack_axis!(data, view(source, component.idx), component.ax)
+    return ViewAxis(start:(length(data) - offset), ax)
 end
-function _merge_value(value::AbstractArray)
-    return eltype(value) <: Union{NamedTuple, AbstractArray} ? map(_merge_value, value) : value
+
+function _merge_pack_axis!(data, selected, ax::Union{ShapedAxis, Shaped1DAxis})
+    append!(data, selected)
+    return ShapedAxis(size(maybe_reshape(selected, ax)))
+end
+
+function _merge_pack_axis!(data, selected, ax::Axis)
+    if ax isa FlatAxis
+        append!(data, selected)
+        return ShapedAxis(size(selected))
+    end
+    selected isa AbstractVector ||
+        throw(ArgumentError("merge requires vector selections for nested named axes"))
+    offset = length(data)
+    names = keys(ax)
+    indices = map(names) do name
+        return _merge_pack_component!(data, selected, ax[name], offset)
+    end
+    return Axis(NamedTuple{names}(indices))
+end
+
+function _merge_pack_axis!(data, selected, ax::PartitionedAxis)
+    width = size(ax)
+    if !(selected isa AbstractVector && width isa Integer && width > 0 && iszero(length(selected) % width))
+        throw(ArgumentError("merge requires vector selections split into complete partitions of positive integer width"))
+    end
+    record_axis = Axis(ax)
+    if record_axis isa Union{FlatAxis, ShapedAxis, Shaped1DAxis}
+        append!(data, selected)
+        return ax
+    end
+
+    # An index-only record is enough to pack the layout when there are no values.
+    isempty(selected) && return _merge_pack_axis!(Int[], Base.OneTo(width), ax)
+
+    records = partition(selected, width)
+    offset = length(data)
+    packed_axis = _merge_pack_axis!(data, first(records), record_axis)
+    packed_width = length(data) - offset
+    packed_width == width || throw(ArgumentError("merge requires partition records to keep their width when packed"))
+    for record in Iterators.drop(records, 1)
+        offset = length(data)
+        next_axis = _merge_pack_axis!(data, record, record_axis)
+        if next_axis != packed_axis || length(data) - offset != packed_width
+            throw(ArgumentError("merge requires every record in a partition to have the same packed layout"))
+        end
+    end
+    return PartitionedAxis(packed_width, packed_axis)
+end
+
+function _merge_pack_axis!(data, selected, ax::AbstractAxis)
+    throw(ArgumentError("merge does not support component axes of type $(typeof(ax))"))
 end

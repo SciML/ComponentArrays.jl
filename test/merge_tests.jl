@@ -274,4 +274,54 @@ using Test
         @test vcat(prefix, merged).matrix == x.matrix == [44 33; 22 11]
         @test getaxes(merged) == (Axis(matrix = ViewAxis(1:4, ShapedAxis((2, 2))), z = 5),)
     end
+
+    @testset "Preserve matrix partitions and empty named partitions" begin
+        matrix_axis = PartitionedAxis(4, ShapedAxis((2, 2)))
+        record_axis = PartitionedAxis(2, (x = 1, y = 2))
+        right = ComponentVector(
+            collect(1:8),
+            Axis(blocks = ViewAxis(1:8, matrix_axis), empty_records = ViewAxis(9:8, record_axis))
+        )
+        left = ComponentVector(blocks = [99], prefix = 10)
+        # NamedTuple construction drops shape-only partition metadata and empty record layouts.
+        merged = merge(left, right)
+        @test keys(merged) == (:blocks, :prefix, :empty_records)
+        @test merged.prefix === 10
+        @test length(merged.blocks) == length(right.blocks) == 2
+        @test size(merged.blocks[1]) == size(right.blocks[1]) == (2, 2)
+        @test merged.blocks[1] == right.blocks[1] == [1 3; 2 4]
+        @test size(merged.blocks[2]) == size(right.blocks[2]) == (2, 2)
+        @test merged.blocks[2] == right.blocks[2] == [5 7; 6 8]
+        @test isempty(merged.empty_records)
+        @test typeof(merged.empty_records).name === typeof(right.empty_records).name
+        @test getaxes(merged) == (
+            Axis(blocks = ViewAxis(1:8, matrix_axis), prefix = 9, empty_records = ViewAxis(10:9, record_axis)),
+        )
+        @test getdata(merged) == [1:8; 10]
+    end
+
+    @testset "Pack nested scalar slots by entries written" begin
+        left = ComponentVector(["hello"], Axis(sub = ViewAxis(1:1, (label = 1,))))
+        @test left.sub.label === "hello"
+        # The NamedTuple constructor counts the string's characters in the enclosing span.
+        merged = merge(left, ComponentVector(y = 2))
+        @test merged.sub.label === left.sub.label
+        @test merged.y === 2
+        @test getdata(merged) == Any["hello", 2]
+        @test getaxes(merged) == (Axis(sub = ViewAxis(1:1, (label = 1,)), y = 2),)
+    end
+
+    @testset "Reject partitions whose records cannot keep their width" begin
+        record_axis = PartitionedAxis(2, (x = 1,))
+        for data in ([10, 20], Int[])
+            source = ComponentVector(data, Axis(records = ViewAxis(1:length(data), record_axis)))
+            @test_throws ArgumentError merge(source, ComponentVector(y = 2))
+        end
+    end
+
+    @testset "Reject array-valued scalar slots" begin
+        wrapped = ComponentVector([[10, 20]], Axis(sub = ViewAxis(1, (label = 1,))))
+        @test wrapped.sub.label === 10
+        @test_throws ArgumentError merge(wrapped, wrapped)
+    end
 end
