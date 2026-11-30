@@ -582,8 +582,10 @@ Shape compatibility uses the stored component shape, since construction flattens
 A record-array update containing only empty fields requires a zero-width destination
 partition because the flat layout omits the record count for zero-width partitions.
 
-GPU-backed inputs use native GPU arrays, GPU views with bulk-copy support, or
-offset wrappers over that storage. Other GPU-backed wrappers raise an `ArgumentError`.
+Both inputs must use CPU storage (including offset arrays), or both must use
+one-based GPU storage on the same backend. GPU arrays and their views must belong
+to `GPUArrays.AnyGPUArray` and have one-based axes throughout their parent chain.
+Unsupported storage raises an `ArgumentError` before any values are copied.
 
 # Example
 ```jldoctest
@@ -597,18 +599,20 @@ ComponentVector{Float64}(sig = (mu = 1.1, sigma = 2.0), bg = 3.3)
 """
 function update_component_array(default::ComponentVector, update::ComponentVector)
     data = getdata(default)
-    source = _bulk_update_storage(data)
+    _check_update_component_storage(data, getdata(update))
+    _foreach_update_leaf(_check_update_component_storage, default, update, nothing)
     result_data = similar(data)
-    copyto!(_bulk_update_storage(result_data), source)
+    _check_update_component_storage(result_data, data)
+    copyto!(result_data, data)
     component_axes = getaxes(default)
     result = ComponentVector{eltype(data), typeof(result_data), typeof(component_axes)}(
         result_data, component_axes
     )
-    _update_component!(result, update, nothing)
+    _foreach_update_leaf(_copy_update_leaf!, result, update, nothing)
     return result
 end
 
-function _update_component!(dest::ComponentVector, src::ComponentVector, _)
+function _foreach_update_leaf(f, dest::ComponentVector, src::ComponentVector, _)
     dest_axis = only(getaxes(dest))
     src_axis = only(getaxes(src))
     dest_data = getdata(dest)
@@ -626,16 +630,20 @@ function _update_component!(dest::ComponentVector, src::ComponentVector, _)
             if !(dest_scalar && src_scalar)
                 throw(ArgumentError("Incompatible structure for component $name"))
             end
-            _update_component!(view(dest_data, i:i), view(src_data, j:j), name)
-        elseif dest_zero_width || src_zero_width
-            dest_zero_width && src_zero_width ||
-                throw(ArgumentError("Incompatible shape for component $name"))
-            # The flat storage omits the record count for zero-width partitions.
-            dest_record = ComponentArray(view(dest_data, i), Axis(dest_idx.ax))
-            src_record = ComponentArray(view(src_data, j), Axis(src_idx.ax))
-            _update_component!(dest_record, src_record, name)
+            _foreach_update_leaf(f, view(dest_data, i:i), view(src_data, j:j), name)
+        elseif dest_zero_width != src_zero_width
+            throw(ArgumentError("Incompatible shape for component $name"))
         else
-            _update_component!(view(dest, name), view(src, name), name)
+            dest_view = view(dest_data, i)
+            src_view = view(src_data, j)
+            # A child view can erase the offset axes introduced by a field selector.
+            _check_update_component_storage(dest_view, src_view)
+            # Zero-width partitions store a record layout but omit the record count.
+            dest_ax = dest_zero_width ? Axis(dest_idx.ax) : dest_idx.ax
+            src_ax = src_zero_width ? Axis(src_idx.ax) : src_idx.ax
+            dest_component = ComponentArray(dest_view, dest_ax)
+            src_component = ComponentArray(src_view, src_ax)
+            _foreach_update_leaf(f, dest_component, src_component, name)
         end
     end
     return nothing
@@ -643,32 +651,26 @@ end
 
 _is_zero_width_partition(ax) = ax isa PartitionedAxis && iszero(prod(size(ax)))
 
-function _update_component!(dest::LazyArray, src::LazyArray, key)
+function _foreach_update_leaf(f, dest::LazyArray, src::LazyArray, key)
     size(dest) == size(src) || throw(ArgumentError("Incompatible shape for component $key"))
     for (dest_record, src_record) in zip(dest, src)
-        _update_component!(dest_record, src_record, key)
+        _foreach_update_leaf(f, dest_record, src_record, key)
     end
     return nothing
 end
 
-function _update_component!(dest, src, key)
+function _foreach_update_leaf(f, dest, src, key)
     if dest isa Union{ComponentArray, LazyArray} || src isa Union{ComponentArray, LazyArray}
         throw(ArgumentError("Incompatible structure for component $key"))
     end
     size(dest) == size(src) || throw(ArgumentError("Incompatible shape for component $key"))
-    # Normalize storage after resolving the logical component views.
-    dest_storage = _bulk_update_storage(dest)
-    source = _update_component_source(dest_storage, _bulk_update_storage(src))
-    copyto!(dest_storage, firstindex(dest_storage), source, firstindex(source), length(dest_storage))
+    f(dest, src)
     return nothing
 end
 
-_update_component_source(dest, src) = src
-_update_component_storage(data) = data
-_check_update_component_storage(data) = nothing
+_check_update_component_storage(dest, src) = nothing
 
-function _bulk_update_storage(data)
-    storage = _update_component_storage(data)
-    _check_update_component_storage(storage)
-    return storage
+function _copy_update_leaf!(dest, src)
+    copyto!(dest, firstindex(dest), src, firstindex(src), length(dest))
+    return nothing
 end

@@ -19,7 +19,6 @@ StaticArraysCore = "1e83bf80-4336-4d27-bf5d-d5a4f845583c"
 GPUArrays = "0c68f7d7-f131-5f86-a1c3-88cf8149b2d7"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 Mooncake = "da2b9cff-9c12-43a0-ae48-6db2b0edb7d6"
-OffsetArrays = "6fe1bfb0-de20-5000-8ca7-80f57d26f881"
 Optimisers = "3bd65402-5787-11e9-1adc-39752487f4e2"
 Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
 RecursiveArrayTools = "731186ca-8d62-57ce-b412-fbd966d074cd"
@@ -31,7 +30,6 @@ Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 
 [extensions]
 ComponentArraysGPUArraysExt = ["GPUArrays", "KernelAbstractions"]
-ComponentArraysGPUArraysOffsetArraysExt = ["GPUArrays", "OffsetArrays"]
 ComponentArraysKernelAbstractionsExt = "KernelAbstractions"
 ComponentArraysMooncakeExt = "Mooncake"
 ComponentArraysOptimisersExt = "Optimisers"
@@ -51,7 +49,6 @@ Functors = "0.5.2"
 GPUArrays = "11, 12.1"
 KernelAbstractions = "0.9.29, 0.10"
 LinearAlgebra = "1.10"
-OffsetArrays = "1"
 Optimisers = "0.3, 0.4"
 Mooncake = "0.5.25"
 PrecompileTools = "1.2.1"

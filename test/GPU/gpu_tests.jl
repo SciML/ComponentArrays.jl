@@ -1,6 +1,6 @@
 using ComponentArrays
 using JLArrays, LinearAlgebra
-using OffsetArrays: OffsetArray, no_offset_view
+using OffsetArrays: OffsetArray
 using Test
 
 JLArrays.allowscalar(false)
@@ -90,6 +90,10 @@ end
     end
 end
 
+const unsupported_update = ArgumentError(
+    "update_component_array requires two CPU inputs or one-based GPU arrays and supported views on the same backend."
+)
+
 @testset "Structured updates" begin
     scalar_default = ComponentVector{Float32}(block = (a = 1, b = 2), tail = 3)
     scalar_update = ComponentVector(block = (b = 9.0,))
@@ -107,12 +111,15 @@ end
                     backed_update = ComponentVector(device_update(getdata(update)), getaxes(update))
                     before_default = copy(getdata(backed_default))
                     before_update = copy(getdata(backed_update))
-                    result = update_component_array(backed_default, backed_update)
-
-                    @test Array(getdata(result)) == expected
-                    @test typeof(getdata(result)) === typeof(getdata(backed_default))
-                    @test getaxes(result) == getaxes(backed_default)
-                    @test eltype(result) === eltype(backed_default)
+                    if device_default !== device_update
+                        @test_throws unsupported_update update_component_array(backed_default, backed_update)
+                    else
+                        result = update_component_array(backed_default, backed_update)
+                        @test Array(getdata(result)) == expected
+                        @test typeof(getdata(result)) === typeof(getdata(backed_default))
+                        @test getaxes(result) == getaxes(backed_default)
+                        @test eltype(result) === eltype(backed_default)
+                    end
                     @test Array(getdata(backed_default)) == Array(before_default)
                     @test Array(getdata(backed_update)) == Array(before_update)
                 end
@@ -121,112 +128,84 @@ end
     end
 end
 
+@testset "Same-backend GPU views" begin
+    values = jl([1, 2, 3, 4])
+    plain = ComponentVector(jl([7, 8, 9]), Axis(x = :))
+    for (backing, expected) in (
+            (view(values, 2:4), [2, 3, 4]),
+            (view(values, [4, 2, 1]), [4, 2, 1]),
+            (reshape(view(reshape(values, 1, 4), :, 2:4), 3), [2, 3, 4]),
+        )
+        wrapped = ComponentVector(backing, Axis(x = :))
+        result = update_component_array(plain, wrapped)
+        @test Array(getdata(result)) == expected
+        @test getdata(result) isa JLArray
+        @test Array(getdata(update_component_array(wrapped, plain))) == [7, 8, 9]
+        @test Array(values) == [1, 2, 3, 4]
+        @test Array(getdata(plain)) == [7, 8, 9]
+    end
+end
 
-@testset "Stage array updates on GPU storage" begin
-    dest = jl(Float32[1, 2, 3])
-    dest_view = view(dest, 2:3)
+@testset "Unsupported GPU update storage" begin
+    values = jl([1, 2, 3, 4])
+    cpu = ComponentVector(x = [7, 8, 9])
+    gpu = ComponentVector(jl([7, 8, 9]), getaxes(cpu))
+    offset = OffsetArray(values, -1:2)
+    shifted_matrix = OffsetArray(reshape(values, 1, 4), 0:0, -1:2)
+    indices = OffsetArray([4, 2, 1], -2:0)
+    selected = view(values, indices)
+    @test axes(selected) == (-2:0,)
 
-    for device_update in (identity, jl)
-        @testset "$device_update source" begin
-            src = view(device_update([7.0, 8.0, 9.0]), 2:3)
-            staged = ComponentArrays._update_component_source(dest_view, src)
-            @test typeof(staged) === typeof(dest)
-            @test Array(staged) == Float32[8, 9]
+    for (label, backing) in (
+            ("offset selector", selected),
+            ("offset parent", OffsetArray(view(values, 2:4), 0:2)),
+            ("range of offset parent", view(offset, 0:2)),
+            ("strided offset parent", view(offset, 2:-1:0)),
+            ("full offset view", view(OffsetArray(view(values, 2:4), 0:2), :)),
+            ("reshaped offset parent", reshape(view(shifted_matrix, 0:0, 0:2), 3)),
+            ("nested permutation view", view(PermutedDimsArray(reshape(values, 1, 4), (2, 1)), 2:4, 1)),
+        )
+        @testset "$label" begin
+            wrapped = ComponentVector(backing, Axis(x = :))
+            @test_throws unsupported_update update_component_array(cpu, wrapped)
+            @test_throws unsupported_update update_component_array(gpu, wrapped)
+            @test_throws unsupported_update update_component_array(wrapped, gpu)
+            @test_throws unsupported_update update_component_array(wrapped, ComponentVector())
+            @test Array(values) == [1, 2, 3, 4]
+            @test getdata(cpu) == [7, 8, 9]
+            @test Array(getdata(gpu)) == [7, 8, 9]
         end
     end
 end
 
-@testset "Offset-backed updates" begin
-    @testset "Offset GPU backing" begin
-        values = jl(Float32[1, 2, 3])
-        shifted = ComponentVector(OffsetArray(values, 0:2), Axis(x = 0, b = 1:2))
-
-        @testset "Empty update" begin
-            result = update_component_array(shifted, ComponentVector())
-            @test typeof(getdata(result)) === typeof(getdata(shifted))
-            @test axes(getdata(result)) == axes(getdata(shifted))
-            @test getaxes(result) == getaxes(shifted)
-            @test Array(parent(getdata(result))) == Float32[1, 2, 3]
-            @test parent(getdata(result)) !== values
-        end
-
-        @testset "Offset GPU default" begin
-            update = ComponentVector(x = 9.0, b = [8.0, 7.0])
-            result = update_component_array(shifted, update)
-            @test typeof(getdata(result)) === typeof(getdata(shifted))
-            @test axes(getdata(result)) == axes(getdata(shifted))
-            @test getaxes(result) == getaxes(shifted)
-            @test Array(parent(getdata(result))) == Float32[9, 8, 7]
-            @test Array(values) == Float32[1, 2, 3]
-            @test getdata(update) == [9.0, 8.0, 7.0]
-        end
-
-        @testset "Offset GPU source" begin
-            default = ComponentVector(x = 9.0, b = [8.0, 7.0], tail = 6.0)
-            result = update_component_array(default, shifted)
-            @test getdata(result) == [1.0, 2.0, 3.0, 6.0]
-            @test typeof(getdata(result)) === typeof(getdata(default))
-            @test getaxes(result) == getaxes(default)
-            @test getdata(default) == [9.0, 8.0, 7.0, 6.0]
-            @test Array(values) == Float32[1, 2, 3]
-        end
+@testset "Offset selector on a matching GPU field" begin
+    # Both backing vectors start at one. Only the second field has offset axes.
+    selected = ComponentVector(jl([1, 2, 3, 4]), Axis(first = 1, x = OffsetArray(2:4, -1:1)))
+    plain = ComponentVector(jl([5, 6, 7, 8]), Axis(first = 1, x = 2:4))
+    nested = ComponentVector(getdata(selected), Axis(block = ViewAxis(OffsetArray(1:4, 0:3), Axis(x = 1))))
+    update = ComponentVector(jl([9]), Axis(block = ViewAxis(1:1, Axis(x = 1))))
+    for (default, patch) in ((plain, selected), (selected, plain), (nested, update), (update, nested))
+        @test_throws unsupported_update update_component_array(default, patch)
     end
+    @test Array(getdata(selected)) == [1, 2, 3, 4]
+    @test Array(getdata(plain)) == [5, 6, 7, 8]
+    @test Array(getdata(update)) == [9]
+end
 
-    @testset "Views of offset GPU backing" begin
-        values = jl(Float32[0, 1, 2, 3, 4])
-        shifted = OffsetArray(values, -1:3)
-        shifted_matrix = OffsetArray(reshape(values, 1, 5), 0:0, -1:3)
-        cpu = ComponentVector(x = 9.0, b = [8.0, 7.0])
+# A second backend with no copy methods exercises rejection before any transfer.
+struct OtherGPUBackend <: JLArrays.KernelAbstractions.Backend end
+struct OtherGPUVector <: JLArrays.GPUArrays.AbstractGPUArray{Int, 1} end
+Base.size(::OtherGPUVector) = (3,)
+Base.similar(::OtherGPUVector) = error("Unexpected allocation on the second GPU backend")
+JLArrays.KernelAbstractions.get_backend(::OtherGPUVector) = OtherGPUBackend()
 
-        for (label, backing, expected) in (
-                ("range", view(shifted, 0:2), Float32[1, 2, 3]),
-                ("strided", view(shifted, -1:2:3), Float32[0, 2, 4]),
-                ("full", view(OffsetArray(view(values, 2:4), 0:2), :), Float32[1, 2, 3]),
-                ("offset wrapper", OffsetArray(view(values, 1:2:5), 0:2), Float32[0, 2, 4]),
-                ("reshaped", reshape(view(shifted_matrix, 0:0, -1:2:3), 3), Float32[0, 2, 4]),
-            )
-            start = firstindex(backing)
-            wrapped = ComponentVector(backing, Axis(x = start, b = (start + 1):(start + 2)))
-
-            @testset "$label default" begin
-                result = update_component_array(wrapped, cpu)
-                storage = no_offset_view(getdata(result))
-                @test storage isa JLArray
-                @test Array(storage) == Float32[9, 8, 7]
-                @test axes(getdata(result)) == axes(backing)
-                @test getaxes(result) == getaxes(wrapped)
-                @test Array(values) == Float32[0, 1, 2, 3, 4]
-                @test getdata(cpu) == [9.0, 8.0, 7.0]
-            end
-
-            @testset "$label source" begin
-                result = update_component_array(cpu, wrapped)
-                @test getdata(result) == expected
-                @test getaxes(result) == getaxes(cpu)
-                @test Array(values) == Float32[0, 1, 2, 3, 4]
-                @test getdata(cpu) == [9.0, 8.0, 7.0]
-            end
-        end
-    end
+@testset "Different GPU backends" begin
+    gpu = ComponentVector(jl([1, 2, 3]), Axis(x = :))
+    other = ComponentVector(OtherGPUVector(), Axis(x = :))
+    @test_throws unsupported_update update_component_array(gpu, other)
+    @test_throws unsupported_update update_component_array(other, gpu)
+    @test Array(getdata(gpu)) == [1, 2, 3]
 end
 
 include("../shared/offset_update_tests.jl")
-@testset "Offset update backings" begin
-    test_offset_updates(identity)
-    test_offset_updates(jl)
-end
-
-@testset "Unsupported composed GPU view" begin
-    values = jl(Float32[1 3; 2 4])
-    wrapped = view(PermutedDimsArray(values, (2, 1)), :, 2)
-    gpu = ComponentVector(wrapped, Axis(x = 1:2))
-    cpu = ComponentVector(x = Float32[9, 8])
-    unsupported = ArgumentError(
-        "Unsupported GPU-backed storage in update_component_array. Use a GPU array or a view with bulk-copy support."
-    )
-
-    @test_throws unsupported update_component_array(cpu, gpu)
-    @test_throws unsupported update_component_array(gpu, ComponentVector())
-    @test Array(values) == Float32[1 3; 2 4]
-    @test getdata(cpu) == Float32[9, 8]
-end
+test_offset_updates(identity)
