@@ -734,10 +734,8 @@ function _merge_pack_axis!(data, selected, ax::PartitionedAxis, positions, seen,
         return ax
     end
 
-    # An index-only record is enough to pack the layout when there are no values.
     if isempty(selected)
-        record = Base.OneTo(width)
-        return _merge_pack_axis!(Int[], record, ax, record, Set{Int}(), field)
+        return _merge_pack_empty_axis(ax, axes(selected, 1), field)
     end
 
     records = zip(partition(selected, width), partition(positions, width))
@@ -747,4 +745,47 @@ function _merge_pack_axis!(data, selected, ax::PartitionedAxis, positions, seen,
         _merge_pack_axis!(data, record, record_axis, record_positions, seen, field)
     end
     return PartitionedAxis(width, packed_axis)
+end
+
+# Empty partitions have a record layout but no data. Use the record's index bounds
+# to validate each child and track intervals instead of visiting every position.
+function _merge_pack_empty_axis(ax::PartitionedAxis, _, field)
+    width = size(ax)
+    return PartitionedAxis(width, _merge_pack_empty_axis(Axis(ax), Base.OneTo(Int(width)), field))
+end
+
+_merge_pack_empty_axis(ax::Union{ShapedAxis, Shaped1DAxis}, _, _) = ax
+
+function _merge_pack_empty_axis(ax::Axis, bounds, field)
+    ax isa FlatAxis && return ax
+    ranges = UnitRange{Int}[]
+    offset = 0
+    names = keys(ax)
+    indices = map(names) do name
+        child = (field..., name)
+        component = ax[name]
+        idx = component.idx
+        layout = _merge_layout(child, bounds, idx, component.ax)
+        scalar = layout isa NullAxis
+        width = scalar ? 1 : length(idx)
+        if width > length(bounds) - offset
+            _merge_layout_error(child, idx, "overlapping nested selection")
+        end
+        if !iszero(width)
+            push!(ranges, Int(first(idx)):Int(last(idx)))
+        end
+        previous = offset
+        offset += width
+        scalar && return offset
+        span = iszero(width) && offset == typemax(Int) ? (1:0) : ((previous + 1):offset)
+        return ViewAxis(span, _merge_pack_empty_axis(layout, axes(idx, 1), child))
+    end
+    sort!(ranges; by = first)
+    for (left, right) in zip(ranges, Iterators.drop(ranges, 1))
+        if first(right) <= last(left)
+            _merge_layout_error(field, ax, "overlapping nested selection")
+        end
+    end
+    offset == length(bounds) || _merge_layout_error(field, ax, "names must cover the selection")
+    return Axis(NamedTuple{names}(indices))
 end

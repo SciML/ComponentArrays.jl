@@ -371,6 +371,48 @@ using Test
         end
     end
 
+    @testset "Pack empty named partitions from their layout" begin
+        prefix = ComponentVector(prefix = 7)
+        wide = PartitionedAxis(1_000_000, (block = 1:1_000_000,))
+        source = ComponentVector(Int[], Axis(records = ViewAxis(1:0, wide)))
+        result = merge(prefix, source)
+        @test getdata(result) == [7]
+        @test isempty(result.records)
+        @test getaxes(result) == (
+            Axis(prefix = 1, records = ViewAxis(2:1, PartitionedAxis(1_000_000, (block = ViewAxis(1:1_000_000, Shaped1DAxis((1_000_000,))),)))),
+        )
+        @test (@allocated merge(prefix, source)) < 256 * 1024
+
+        nested = ViewAxis(
+            1:6,
+            (
+                sub = ViewAxis(Base.Slice(2:4), (tail = 4, front = 2:3)),
+                parts = ViewAxis(5:6, PartitionedAxis(1, (x = 1,))),
+                first = 1,
+            )
+        )
+        source = ComponentVector(Int[], Axis(records = ViewAxis(1:0, PartitionedAxis(6, nested))))
+        result = merge(prefix, source)
+        @test isempty(result.records)
+        @test getaxes(result) == (
+            Axis(
+                prefix = 1, records = ViewAxis(
+                    2:1, PartitionedAxis(
+                        6, (
+                            sub = ViewAxis(1:3, (tail = 1, front = ViewAxis(2:3, Shaped1DAxis((2,))))),
+                            parts = ViewAxis(4:5, PartitionedAxis(1, (x = 1,))),
+                            first = 6,
+                        )
+                    )
+                )
+            ),
+        )
+
+        invalid = PartitionedAxis(3, (u = 1:2, v = 2:2))
+        overlap = ComponentVector(Int[], Axis(records = ViewAxis(1:0, invalid)))
+        @test_throws r"records.*overlap" merge(prefix, overlap)
+    end
+
     @testset "Named ViewAxis detects shared positions" begin
         record = ViewAxis(1:2, (u = 1, v = 1))
         for layout in (record, PartitionedAxis(2, record))
