@@ -128,6 +128,16 @@ const unsupported_update = ArgumentError(
     end
 end
 
+@testset "Nested Cartesian scalar selector" begin
+    default = ComponentVector(jl([1, 2, 3]), Axis(block = ViewAxis(2:3, Axis(a = 1, b = CartesianIndex(2))), tail = 1))
+    update = ComponentVector(jl([9]), Axis(block = ViewAxis(1:1, Axis(b = 1))))
+
+    @test Array(getdata(update_component_array(default, update))) == [1, 2, 9]
+    @test Array(getdata(update_component_array(update, default))) == [3]
+    @test Array(getdata(default)) == [1, 2, 3]
+    @test Array(getdata(update)) == [9]
+end
+
 @testset "Same-backend GPU views" begin
     values = jl([1, 2, 3, 4])
     plain = ComponentVector(jl([7, 8, 9]), Axis(x = :))

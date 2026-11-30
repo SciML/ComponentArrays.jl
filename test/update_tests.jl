@@ -95,6 +95,21 @@ using Test
         @test getdata(singleton) == [8]
     end
 
+    @testset "Cartesian scalar selectors" begin
+        cartesian = ComponentVector([1, 2], Axis(a = CartesianIndex(1), b = 2))
+        integer = ComponentVector(a = 9)
+        singleton = ComponentVector(a = [8])
+
+        @test cartesian.a === 1
+        @test integer.a === 9
+        @test getdata(update_component_array(cartesian, integer)) == [9, 2]
+        @test getdata(update_component_array(integer, cartesian)) == [1]
+        @test_throws ArgumentError update_component_array(cartesian, singleton)
+        @test_throws ArgumentError update_component_array(singleton, cartesian)
+        @test getdata(cartesian) == [1, 2]
+        @test getdata(integer) == [9]
+    end
+
     @testset "Named record updates" begin
         default = ComponentVector{Float32}(block = [(a = 1, b = 2), (a = 3, b = 4)])
         update = ComponentVector(block = [(b = 9,), (b = 8,)])

@@ -612,6 +612,14 @@ function update_component_array(default::ComponentVector, update::ComponentVecto
     return result
 end
 
+# Scalar Cartesian selectors carry a singleton shape marker in ComponentIndex.
+function _update_component_index(index)
+    if index.idx isa CartesianIndex{1} && index.ax isa Shaped1DAxis{(1,)}
+        return ComponentIndex(index.idx[1])
+    end
+    return index
+end
+
 function _foreach_update_leaf(f, dest::ComponentVector, src::ComponentVector, _)
     dest_axis = only(getaxes(dest))
     src_axis = only(getaxes(src))
@@ -619,8 +627,8 @@ function _foreach_update_leaf(f, dest::ComponentVector, src::ComponentVector, _)
     src_data = getdata(src)
     for name in keys(src)
         haskey(dest, name) || continue
-        dest_idx = dest_axis[name]
-        src_idx = src_axis[name]
+        dest_idx = _update_component_index(dest_axis[name])
+        src_idx = _update_component_index(src_axis[name])
         dest_zero_width = _is_zero_width_partition(dest_idx.ax)
         src_zero_width = _is_zero_width_partition(src_idx.ax)
         i, j = dest_idx.idx, src_idx.idx
