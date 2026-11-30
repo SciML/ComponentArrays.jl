@@ -66,7 +66,7 @@ using Test
 
     @testset "Preserve scalar and single-element array selections" begin
         shape = Shaped1DAxis((1,))
-        scalars = (1, Int32(1), UInt(1), CartesianIndex(1))
+        scalars = (1, Int32(1), UInt(1))
         for index in (scalars..., map(i -> ViewAxis(i, shape), scalars)...)
             right = ComponentVector([42], Axis(a = index))
             left = ComponentVector(prefix = 7)
@@ -75,6 +75,11 @@ using Test
             @test right.a === 42
             @test merged.a === right.a === 42
             @test getaxes(merged) == (Axis(prefix = 1, a = 2),)
+        end
+        for index in (CartesianIndex(1), ViewAxis(CartesianIndex(1), shape))
+            right = ComponentVector([42], Axis(a = index))
+            @test right.a === 42
+            @test_throws ArgumentError merge(ComponentVector(prefix = 7), right)
         end
         right = ComponentVector(a = [42])
         merged = merge_with_axis_check(ComponentVector(prefix = 7), right)
@@ -98,7 +103,7 @@ using Test
         @test getaxes(merged) == (Axis(prefix = 1, nested = ViewAxis(2:3, (x = 1, y = 2))),)
     end
 
-    @testset "Rebase nested slices and gathers on offset backing data" begin
+    @testset "Contiguous equivalents of nested gathers on offset data" begin
         data = OffsetArray([41, 42, 42, 43, 44, 41, 42, 43, 44], -1:7)
         right = ComponentVector(
             data, Axis(
@@ -112,7 +117,9 @@ using Test
                 )
             )
         )
-        merged = merge_with_axis_check(ComponentVector(prefix = 7), right)
+        @test_throws ArgumentError merge(ComponentVector(prefix = 7), right)
+        canonical = ComponentVector(nested = (inner = (x = 41, y = 42), reversed = [44, 42], matrix = [41 43; 42 44]))
+        merged = merge_with_axis_check(ComponentVector(prefix = 7), canonical)
         @test size(merged.nested) == (8,)
         @test size(merged.nested.inner) == size(right.nested.inner)
         @test merged.nested.inner.x === right.nested.inner.x === 41
@@ -123,7 +130,7 @@ using Test
         @test size(merged.nested.matrix) == size(right.nested.matrix) == (2, 2)
     end
 
-    @testset "Normalize nested masks and index vectors" begin
+    @testset "Reject nested masks and index vectors" begin
         values = [10, 20, 30, 40, 50]
         mask = SVector(true, false, true, true, false)
         for (data, selector) in ((values, mask), (OffsetArray(values, 0:4), OffsetArray(mask, 0:4)))
@@ -137,7 +144,9 @@ using Test
                 )
                 @test right.nested.picked.x === 10
                 @test right.nested.picked.y === 40
-                merged = merge_with_axis_check(ComponentVector(prefix = 7), right)
+                @test_throws ArgumentError merge(ComponentVector(prefix = 7), right)
+                canonical = ComponentVector(nested = (picked = (x = 10, y = 40),))
+                merged = merge_with_axis_check(ComponentVector(prefix = 7), canonical)
                 @test size(merged.nested) == (2,)
                 @test merged.nested.picked.x === right.nested.picked.x
                 @test merged.nested.picked.y === right.nested.picked.y
@@ -163,7 +172,9 @@ using Test
                         )
                     )
                 )
-                merged = merge_with_axis_check(ComponentVector(prefix = 7), right)
+                @test_throws ArgumentError merge(ComponentVector(prefix = 7), right)
+                canonical = ComponentVector(nested = (block = [20, 30], picked = (x = 50, y = 10)))
+                merged = merge_with_axis_check(ComponentVector(prefix = 7), canonical)
                 @test size(merged.nested) == (4,)
                 @test merged.nested.block == right.nested.block == [20, 30]
                 @test merged.nested.picked.x === right.nested.picked.x === 50
@@ -251,26 +262,28 @@ using Test
         ) === (a = -1.0, b = 2.0, c = 3.0)
     end
 
-    @testset "KeepIndex on a merged noncontiguous component" begin
+    @testset "KeepIndex on a contiguous equivalent of a stepped selection" begin
         x = ComponentVector(
             [11, 22, 33, 44],
             Axis(a = ViewAxis(1:4, (b = ViewAxis(4:-2:2, Shaped1DAxis((2,))), c = 1:2:3)))
         )
         @test x.a[KeepIndex(1:4)].b == [44, 22]
-        merged = merge_with_axis_check(x, ComponentVector(z = 9))
+        @test_throws ArgumentError merge(x, ComponentVector(z = 9))
+        merged = merge_with_axis_check(ComponentVector(a = (b = [44, 22], c = [11, 33])), ComponentVector(z = 9))
         @test merged.a[KeepIndex(1:4)].b == x.a.b == [44, 22]
         @test merged.a[KeepIndex(1:4)].c == x.a.c == [11, 33]
         @test getdata(merged) == [44, 22, 11, 33, 9]
     end
 
-    @testset "vcat with a merged matrix selected by an SMatrix" begin
+    @testset "vcat with a contiguous equivalent of a matrix gather" begin
         x = ComponentVector(
             [11, 22, 33, 44],
             Axis(matrix = ViewAxis(SMatrix{2, 2}(4, 2, 3, 1), ShapedAxis((2, 2))))
         )
         prefix = ComponentVector(prefix = 7)
         @test vcat(prefix, x).matrix == [44 33; 22 11]
-        merged = merge_with_axis_check(x, ComponentVector(z = 9))
+        @test_throws ArgumentError merge(x, ComponentVector(z = 9))
+        merged = merge_with_axis_check(ComponentVector(matrix = [44 33; 22 11]), ComponentVector(z = 9))
         @test vcat(prefix, merged).matrix == x.matrix == [44 33; 22 11]
         @test getaxes(merged) == (Axis(matrix = ViewAxis(1:4, ShapedAxis((2, 2))), z = 5),)
     end
@@ -303,12 +316,88 @@ using Test
     @testset "Pack nested scalar slots by entries written" begin
         left = ComponentVector(["hello"], Axis(sub = ViewAxis(1:1, (label = 1,))))
         @test left.sub.label === "hello"
-        # The NamedTuple constructor counts the string's characters in the enclosing span.
-        merged = merge(left, ComponentVector(y = 2))
-        @test merged.sub.label === left.sub.label
+        @test_throws ArgumentError merge(left, ComponentVector(y = 2))
+        numeric = ComponentVector(Any[42], Axis(sub = ViewAxis(1:1, (label = 1,))))
+        merged = merge(numeric, ComponentVector(y = 2))
+        @test merged.sub.label === 42
         @test merged.y === 2
-        @test getdata(merged) == Any["hello", 2]
+        @test getdata(merged) == Any[42, 2]
         @test getaxes(merged) == (Axis(sub = ViewAxis(1:1, (label = 1,)), y = 2),)
+    end
+
+    @testset "Report the field and rejected layout" begin
+        left = ComponentVector(prefix = 7)
+        for (selector, reason) in (
+                (ViewAxis(1:2, ShapedAxis((2, 2))), r"a.b.*shape.*width"),
+                (3, r"a.b.*outside"),
+                (ViewAxis(1:2, (only = 1,)), r"a.b.*cover"),
+                (ViewAxis(1:2, ViewAxis(1:2, ShapedAxis((1, 2)))), r"a.b.*unsupported"),
+            )
+            source = ComponentVector([11, 22], Axis(a = ViewAxis(1:2, (b = selector,))))
+            @test_throws ArgumentError merge(left, source)
+            @test_throws reason merge(left, source)
+        end
+    end
+
+    @testset "Named ViewAxis on a nested vector" begin
+        record = ViewAxis(1:2, (x = 2, y = 1))
+        source = ComponentVector([11, 22], Axis(a = ViewAxis(1:2, record)))
+        @test (source.a.x, source.a.y) == (22, 11)
+        result = merge_with_axis_check(ComponentVector(prefix = 7, a = 0), source)
+        @test size(result.a) == (2,)
+        @test (result.a.x, result.a.y) == (22, 11)
+        @test getdata(result) == [7, 22, 11]
+        @test result.a[KeepIndex(1:2)].x == 22
+    end
+
+    @testset "Named ViewAxis on partition records" begin
+        record = ViewAxis(1:2, (x = 2, y = 1))
+        for data in ([11, 22, 33, 44], Int[])
+            layout = PartitionedAxis(2, record)
+            source = ComponentVector(data, Axis(records = ViewAxis(1:length(data), layout)))
+            @test length(source.records) == length(data) ÷ 2
+            result = merge(ComponentVector(prefix = 7, records = [0]), source)
+            @test getaxes(result) == (Axis(prefix = 1, records = ViewAxis(2:(length(data) + 1), PartitionedAxis(2, (x = 1, y = 2)))),)
+            @test length(result.records) == length(data) ÷ 2
+            if !isempty(data)
+                @test size(result.records[1]) == (2,)
+                @test (source.records[1].x, source.records[1].y) == (22, 11)
+                @test (result.records[1].x, result.records[1].y) == (22, 11)
+                @test (result.records[2].x, result.records[2].y) == (44, 33)
+                result.records[2].y = 99
+                @test getdata(result) == [7, 22, 11, 44, 99]
+                @test source.records[2].y === 33
+            end
+        end
+    end
+
+    @testset "Named ViewAxis detects shared positions" begin
+        record = ViewAxis(1:2, (u = 1, v = 1))
+        for layout in (record, PartitionedAxis(2, record))
+            source = ComponentVector([11, 22], Axis(a = ViewAxis(1:2, layout)))
+            @test_throws r"a.*overlap" merge(ComponentVector(prefix = 7), source)
+        end
+    end
+
+    @testset "Preserve readable integer shape dimensions" begin
+        shape = ShapedAxis((Int32(2), UInt(2)))
+        source = ComponentVector(
+            collect(1:8),
+            Axis(matrix = ViewAxis(1:4, shape), records = ViewAxis(5:8, PartitionedAxis(4, shape)))
+        )
+        result = merge(ComponentVector(prefix = 7), source)
+        @test result.matrix == source.matrix == [1 3; 2 4]
+        @test result.records[1] == source.records[1] == [5 7; 6 8]
+        @test size(result.records[1]) == (2, 2)
+    end
+
+    @testset "Validate partition shapes before reading records" begin
+        for data in ([11, 22, 33], Int[]), shape in ((2, 2), (2,), (4,))
+            layout = PartitionedAxis(3, ShapedAxis(shape))
+            source = ComponentVector(data, Axis(records = ViewAxis(1:length(data), layout)))
+            @test_throws ArgumentError merge(source, ComponentVector(prefix = 7))
+            @test_throws r"records.*shape.*width" merge(source, ComponentVector(prefix = 7))
+        end
     end
 
     @testset "Reject partitions whose records cannot keep their width" begin

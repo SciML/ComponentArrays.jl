@@ -575,13 +575,14 @@ winning fields into contiguous storage using the promoted element type of the in
 Every nonempty input must have top-level names. A unary call returns its input unchanged
 after this check, without validating its fields.
 
-In multi-input calls, field layout checks apply only to winning fields. Supported fields
-include scalar slots, flat and shaped arrays, nested named vectors, and uniform partitions
-of vector selections with a positive integer width. Partition records must keep their
-width when repacked, including the layouts of empty partitions. Within a nested field,
-each packed entry must select a distinct source position. Unsupported layouts raise
-`ArgumentError`, including overlapping nested selections, scalar selectors with nested
-metadata, and scalars that contain arrays or named containers.
+In multi-input calls, only winning fields are checked. A field must use CPU storage
+and select a numeric scalar at an integer index or an array at an integer unit range.
+Array layouts may be flat, shaped (`ShapedAxis` or `Shaped1DAxis`), named, or
+partitioned. Both `Axis` and a `ViewAxis` exposing a named index map describe named
+layouts. Nested names must cover the selection without overlap. A partition has a
+positive integer record width and contains complete records. A shaped record must have
+exactly that many elements, even when the partition is empty. An unsupported winning
+field raises an `ArgumentError` identifying the field and layout.
 
 # Examples
 
@@ -618,76 +619,117 @@ function Base.merge(ca::ComponentVector, others::ComponentVector...)
     data = Vector{T}()
     indices = map(names) do name
         source = winners[name]
-        return _merge_pack_component!(data, getdata(source), only(getaxes(source))[name], 0)
+        storage = getdata(source)
+        if _merge_device_backed(storage)
+            _merge_layout_error((name,), typeof(storage), "winning fields require CPU storage")
+        end
+        return _merge_pack_component!(data, storage, only(getaxes(source))[name], 0, (name,))
     end
     ax = (Axis(NamedTuple{names}(indices)),)
     return ComponentVector{T, typeof(data), typeof(ax)}(data, ax)
 end
 
-function _merge_pack_component!(data, source, component, offset, positions = nothing, seen = nothing)
-    start = length(data) - offset + 1
-    if component.idx isa Union{Integer, CartesianIndex}
-        value = source[component.idx]
-        if !(component.ax isa Union{NullAxis, FlatAxis, Shaped1DAxis}) ||
-                value isa Union{AbstractArray, NamedTuple, AbstractDict}
-            throw(ArgumentError("merge requires scalar selectors to select a single scalar without nested metadata"))
+function _merge_device_backed(data)
+    backing = parent(data)
+    return backing !== data && _merge_device_backed(backing)
+end
+
+function _merge_layout_error(field, layout, reason)
+    throw(ArgumentError("cannot merge field $(join(field, '.')) with layout $layout: $reason"))
+end
+
+# Resolve the supported source layouts before packing. Record metadata is checked against
+# its declared width even when there is no first record to inspect.
+function _merge_layout(field, source, idx, ax)
+    if idx isa Integer && !(idx isa Bool)
+        if !(ax isa Union{NullAxis, FlatAxis} || ax === Shaped1DAxis((1,)))
+            _merge_layout_error(field, ax, "a scalar selector cannot carry nested metadata")
         end
-        isnothing(positions) || _merge_check_positions!(seen, (positions[component.idx],))
-        push!(data, value)
+        checkbounds(Bool, source, idx) || _merge_layout_error(field, idx, "index outside the selected data")
+        if !(eltype(source) <: Number || source[idx] isa Number)
+            _merge_layout_error(field, idx, "expected a numeric scalar")
+        end
+        return NullAxis()
+    end
+    if !(idx isa AbstractUnitRange{<:Integer}) || eltype(idx) <: Bool
+        _merge_layout_error(field, typeof(idx), "expected an integer index or integer unit range")
+    end
+    checkbounds(Bool, source, idx) || _merge_layout_error(field, idx, "range outside the selected data")
+    width = length(idx)
+    if ax isa FlatAxis
+        return ShapedAxis((width,))
+    elseif ax isa Union{Axis, ViewAxis} && indexmap(ax) isa NamedTuple
+        return Axis(indexmap(ax))
+    elseif ax isa Union{ShapedAxis, Shaped1DAxis}
+        shape = size(ax)
+        if !(
+                shape isa Tuple{Vararg{Integer}} &&
+                    all(dim -> 0 <= dim <= typemax(Int), shape) && prod(big, shape; init = 1) == width
+            )
+            _merge_layout_error(field, ax, "shape $shape does not match width $width")
+        end
+        return ShapedAxis(map(Int, shape))
+    elseif ax isa PartitionedAxis
+        record_width = size(ax)
+        if !(record_width isa Integer && !(record_width isa Bool) && 0 < record_width <= typemax(Int) && iszero(rem(width, record_width)))
+            _merge_layout_error(field, ax, "expected complete records of positive integer width")
+        end
+        Axis(ax) isa FlatAxis && return ax
+        record = Base.OneTo(record_width)
+        return PartitionedAxis(record_width, _merge_layout(field, record, record, Axis(ax)))
+    end
+    return _merge_layout_error(field, ax, "unsupported array axis")
+end
+
+function _merge_pack_component!(data, source, component, offset, field, positions = nothing, seen = nothing)
+    start = length(data) - offset + 1
+    axis = _merge_layout(field, source, component.idx, component.ax)
+    if axis isa NullAxis
+        isnothing(positions) || _merge_check_positions!(seen, (positions[component.idx],), field)
+        push!(data, source[component.idx])
         return start
     end
 
-    axis = component.ax
-    if isnothing(positions) && (axis isa PartitionedAxis || (axis isa Axis && !(axis isa FlatAxis)))
-        # Follow source coordinates through gathers and nested views, including repeated indices.
+    if isnothing(positions) && axis isa Union{Axis, PartitionedAxis}
         positions = LinearIndices(source)
         seen = Set{Int}()
     end
     selected_positions = isnothing(positions) ? nothing : view(positions, component.idx)
-    ax = _merge_pack_axis!(data, view(source, component.idx), axis, selected_positions, seen)
+    ax = _merge_pack_axis!(data, view(source, component.idx), axis, selected_positions, seen, field)
     return ViewAxis(start:(length(data) - offset), ax)
 end
 
-_merge_check_positions!(::Nothing, _) = nothing
+_merge_check_positions!(::Nothing, _, field) = nothing
 
-function _merge_check_positions!(seen, positions)
+function _merge_check_positions!(seen, positions, field)
     for position in positions
-        position in seen && throw(ArgumentError("merge does not support overlapping selections in nested fields"))
+        position in seen && _merge_layout_error(field, position, "overlapping nested selection")
         push!(seen, position)
     end
     return nothing
 end
 
-function _merge_pack_axis!(data, selected, ax::Union{ShapedAxis, Shaped1DAxis}, positions, seen)
-    _merge_check_positions!(seen, positions)
+function _merge_pack_axis!(data, selected, ax::Union{ShapedAxis, Shaped1DAxis}, positions, seen, field)
+    _merge_check_positions!(seen, positions, field)
     append!(data, selected)
-    return ShapedAxis(size(maybe_reshape(selected, ax)))
+    return ax
 end
 
-function _merge_pack_axis!(data, selected, ax::Axis, positions, seen)
-    if ax isa FlatAxis
-        _merge_check_positions!(seen, positions)
-        append!(data, selected)
-        return ShapedAxis(size(selected))
-    end
-    selected isa AbstractVector ||
-        throw(ArgumentError("merge requires vector selections for nested named axes"))
+function _merge_pack_axis!(data, selected, ax::Axis, positions, seen, field)
     offset = length(data)
     names = keys(ax)
     indices = map(names) do name
-        return _merge_pack_component!(data, selected, ax[name], offset, positions, seen)
+        return _merge_pack_component!(data, selected, ax[name], offset, (field..., name), positions, seen)
     end
+    length(data) - offset == length(selected) || _merge_layout_error(field, ax, "names must cover the selection")
     return Axis(NamedTuple{names}(indices))
 end
 
-function _merge_pack_axis!(data, selected, ax::PartitionedAxis, positions, seen)
+function _merge_pack_axis!(data, selected, ax::PartitionedAxis, positions, seen, field)
     width = size(ax)
-    if !(selected isa AbstractVector && width isa Integer && width > 0 && iszero(length(selected) % width))
-        throw(ArgumentError("merge requires vector selections split into complete partitions of positive integer width"))
-    end
     record_axis = Axis(ax)
     if record_axis isa Union{FlatAxis, ShapedAxis, Shaped1DAxis}
-        _merge_check_positions!(seen, positions)
+        _merge_check_positions!(seen, positions, field)
         append!(data, selected)
         return ax
     end
@@ -695,25 +737,14 @@ function _merge_pack_axis!(data, selected, ax::PartitionedAxis, positions, seen)
     # An index-only record is enough to pack the layout when there are no values.
     if isempty(selected)
         record = Base.OneTo(width)
-        return _merge_pack_axis!(Int[], record, ax, record, Set{Int}())
+        return _merge_pack_axis!(Int[], record, ax, record, Set{Int}(), field)
     end
 
     records = zip(partition(selected, width), partition(positions, width))
-    offset = length(data)
     first_record, first_positions = first(records)
-    packed_axis = _merge_pack_axis!(data, first_record, record_axis, first_positions, seen)
-    packed_width = length(data) - offset
-    packed_width == width || throw(ArgumentError("merge requires partition records to keep their width when packed"))
+    packed_axis = _merge_pack_axis!(data, first_record, record_axis, first_positions, seen, field)
     for (record, record_positions) in Iterators.drop(records, 1)
-        offset = length(data)
-        next_axis = _merge_pack_axis!(data, record, record_axis, record_positions, seen)
-        if next_axis != packed_axis || length(data) - offset != packed_width
-            throw(ArgumentError("merge requires every record in a partition to have the same packed layout"))
-        end
+        _merge_pack_axis!(data, record, record_axis, record_positions, seen, field)
     end
-    return PartitionedAxis(packed_width, packed_axis)
-end
-
-function _merge_pack_axis!(data, selected, ax::AbstractAxis, positions, seen)
-    throw(ArgumentError("merge does not support component axes of type $(typeof(ax))"))
+    return PartitionedAxis(width, packed_axis)
 end
