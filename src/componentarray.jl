@@ -575,8 +575,8 @@ winning fields into contiguous storage using the promoted element type of the in
 Every nonempty input must have top-level names. A unary call returns its input unchanged
 after this check, without validating its fields.
 
-This method supports CPU arrays, throws a field-specific `ArgumentError` for
-GPUArrays-backed winning fields, and excludes other accelerator storage such as Reactant.
+Only CPU arrays are supported and tested, and GPUArrays-backed winning fields throw
+a field-specific `ArgumentError`.
 
 In multi-input calls, only winning fields are checked. A field must select a numeric
 scalar at an integer index or an array at an integer unit range.
@@ -688,17 +688,30 @@ function _merge_pack_component!(data, source, component, offset, field, position
     start = length(data) - offset + 1
     axis = _merge_layout(field, source, component.idx, component.ax)
     if axis isa NullAxis
-        isnothing(positions) || _merge_check_positions!(seen, (positions[component.idx],), field)
+        if !isnothing(positions)
+            slot = component.idx - firstindex(source) + 1
+            _merge_check_positions!(seen, (positions[slot],), field)
+        end
         push!(data, source[component.idx])
         return start
     end
 
+    # Keep the positions in view order and index them relative to the data's first index.
+    # A Slice can give different axes when applied to a range and to an array.
     if isnothing(positions) && axis isa Union{Axis, PartitionedAxis}
-        positions = LinearIndices(source)
+        positions = firstindex(source):lastindex(source)
         seen = Set{Int}()
     end
-    selected_positions = isnothing(positions) ? nothing : view(positions, component.idx)
-    ax = _merge_pack_axis!(data, view(source, component.idx), axis, selected_positions, seen, field)
+    selected = view(source, component.idx)
+    selected_positions = if isnothing(positions)
+        nothing
+    elseif isempty(selected)
+        1:0
+    else
+        first_slot = first(component.idx) - firstindex(source) + 1
+        positions[first_slot:(first_slot + length(selected) - 1)]
+    end
+    ax = _merge_pack_axis!(data, selected, axis, selected_positions, seen, field)
     return ViewAxis(start:(length(data) - offset), ax)
 end
 
@@ -781,7 +794,8 @@ function _merge_pack_empty_axis(ax::Axis, bounds, field)
         offset += width
         scalar && return offset
         span = iszero(width) && offset == typemax(Int) ? (1:0) : ((previous + 1):offset)
-        return ViewAxis(span, _merge_pack_empty_axis(layout, axes(idx, 1), child))
+        # Slice the virtual record to get the same local bounds as a populated record.
+        return ViewAxis(span, _merge_pack_empty_axis(layout, view(bounds, idx), child))
     end
     sort!(ranges; by = first)
     for (left, right) in zip(ranges, Iterators.drop(ranges, 1))

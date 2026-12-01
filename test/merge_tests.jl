@@ -103,6 +103,19 @@ using Test
         @test getaxes(merged) == (Axis(prefix = 1, nested = ViewAxis(2:3, (x = 1, y = 2))),)
     end
 
+    @testset "Merge named slices on range and view backing data" begin
+        for data in (11:14, view([10, 11, 12, 13, 14], 2:5))
+            @testset "$(typeof(data))" begin
+                x = ComponentVector(data, Axis(n = ViewAxis(Base.Slice(2:3), (x = 2, y = 1))))
+                @test NamedTuple(x.n) == (x = 13, y = 12)
+                merged = merge(ComponentVector(prefix = 7), x)
+                @test NamedTuple(merged.n) == (x = 13, y = 12)
+                @test getdata(merged) == [7, 13, 12]
+                @test getaxes(merged) == (Axis(prefix = 1, n = ViewAxis(2:3, (x = 1, y = 2))),)
+            end
+        end
+    end
+
     @testset "Contiguous equivalents of nested gathers on offset data" begin
         data = OffsetArray([41, 42, 42, 43, 44, 41, 42, 43, 44], -1:7)
         right = ComponentVector(
@@ -371,6 +384,29 @@ using Test
         end
     end
 
+    @testset "Pack the same sliced layout for zero and one record" begin
+        record = PartitionedAxis(4, (sub = ViewAxis(Base.Slice(2:3), (x = 2, y = 1)), first = 1, last = 4))
+        expected_record = PartitionedAxis(4, (sub = ViewAxis(1:2, (x = 1, y = 2)), first = 3, last = 4))
+        for (data, span, expected_data) in ((Int[], 2:1, [7]), ([11, 12, 13, 14], 2:5, [7, 13, 12, 11, 14]))
+            @testset "$(length(data) ÷ 4) records" begin
+                x = ComponentVector(data, Axis(records = ViewAxis(1:length(data), record)))
+                if !isempty(data)
+                    @test NamedTuple(x.records[1].sub) == (x = 13, y = 12)
+                end
+                merged = merge(ComponentVector(prefix = 7), x)
+                @test getdata(merged) == expected_data
+                @test getaxes(merged) == (Axis(prefix = 1, records = ViewAxis(span, expected_record)),)
+                if isempty(data)
+                    @test isempty(merged.records)
+                else
+                    @test length(merged.records) == 1
+                    @test NamedTuple(merged.records[1].sub) == (x = 13, y = 12)
+                    @test (merged.records[1].first, merged.records[1].last) == (11, 14)
+                end
+            end
+        end
+    end
+
     @testset "Pack empty named partitions from their layout" begin
         prefix = ComponentVector(prefix = 7)
         wide = PartitionedAxis(1_000_000, (block = 1:1_000_000,))
@@ -386,7 +422,8 @@ using Test
         nested = ViewAxis(
             1:6,
             (
-                sub = ViewAxis(Base.Slice(2:4), (tail = 4, front = 2:3)),
+                # A populated record rebases the slice to 1:3.
+                sub = ViewAxis(Base.Slice(2:4), (tail = 3, front = 1:2)),
                 parts = ViewAxis(5:6, PartitionedAxis(1, (x = 1,))),
                 first = 1,
             )
