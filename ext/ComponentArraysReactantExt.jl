@@ -8,8 +8,6 @@ const TracedComponentVector{T} = ComponentVector{
     Reactant.TracedRNumber{T}, <:Reactant.TracedRArray{T},
 } where {T}
 
-ComponentArrays._merge_device_backed(::Reactant.TracedRArray) = true
-
 # Reactant is good at memory management but not great at handling wrapped types. So we avoid
 # wrapping types into SubArrays and let Reactant optimize out intermediate allocations.
 

@@ -569,14 +569,17 @@ valkeys(ca::ComponentVector) = valkeys(getaxes(ca)[1])
 """
     merge(ca::ComponentVector, others::ComponentVector...)
 
-Merge the named components of CPU-backed vectors in the order their keys first appear.
+Merge the named components of vectors in the order their keys first appear.
 For duplicate keys, the rightmost input supplies the field. Multiple inputs repack the
 winning fields into contiguous storage using the promoted element type of the inputs.
 Every nonempty input must have top-level names. A unary call returns its input unchanged
 after this check, without validating its fields.
 
-In multi-input calls, only winning fields are checked. A field must use CPU storage
-and select a numeric scalar at an integer index or an array at an integer unit range.
+This method supports CPU arrays, throws a field-specific `ArgumentError` for
+GPUArrays-backed winning fields, and excludes other accelerator storage such as Reactant.
+
+In multi-input calls, only winning fields are checked. A field must select a numeric
+scalar at an integer index or an array at an integer unit range.
 Array layouts may be flat, shaped (`ShapedAxis` or `Shaped1DAxis`), named, or
 partitioned. Both `Axis` and a `ViewAxis` exposing a named index map describe named
 layouts. Nested names must cover the selection without overlap. A partition has a
