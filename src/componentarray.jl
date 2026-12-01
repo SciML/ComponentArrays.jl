@@ -577,7 +577,8 @@ The backing storage type may change to provide writable storage.
 
 Only matching names are updated, including within nested components and arrays of
 named records. A matching name with an incompatible structure or shape throws an
-`ArgumentError`. Both inputs are left intact.
+`ArgumentError`. Updating a field whose backing indices overlap another named
+destination field also throws an `ArgumentError`. Both inputs are left intact.
 Shape compatibility uses the stored component shape, since construction flattens arrays of named records.
 A record-array update containing only empty fields requires a zero-width destination
 partition because the flat layout omits the record count for zero-width partitions.
@@ -600,16 +601,36 @@ ComponentVector{Float64}(sig = (mu = 1.1, sigma = 2.0), bg = 3.3)
 function update_component_array(default::ComponentVector, update::ComponentVector)
     data = getdata(default)
     _check_update_component_storage(data, getdata(update))
-    _foreach_update_leaf(_check_update_component_storage, default, update, nothing)
-    result_data = similar(data)
+    _foreach_update_leaf(_check_update_component_storage, default, update, nothing, LinearIndices(data))
+    result_data = _similar_update_storage(data)
     _check_update_component_storage(result_data, data)
     copyto!(result_data, data)
     component_axes = getaxes(default)
     result = ComponentVector{eltype(data), typeof(result_data), typeof(component_axes)}(
         result_data, component_axes
     )
-    _foreach_update_leaf(_copy_update_leaf!, result, update, nothing)
+    _foreach_update_leaf(_copy_update_leaf!, result, update, nothing, nothing)
     return result
+end
+
+function _similar_update_storage(data)
+    axis = only(axes(data))
+    axis isa Base.OneTo && return similar(data)
+    try
+        return similar(data)
+    catch err
+        err isa MethodError && err.f === similar || rethrow()
+        # Limit the fallback to CPU storage and preserve GPU allocation errors.
+        try
+            _check_update_component_storage(1:0, data)
+        catch storage_error
+            storage_error isa ArgumentError || rethrow()
+            rethrow(err)
+        end
+        # A row of linear indices retains the offset axis but numbers positions from one.
+        positions = view(LinearIndices((Base.OneTo(1), axis)), 1, axis)
+        return view(Vector{eltype(data)}(undef, length(data)), positions)
+    end
 end
 
 # Scalar Cartesian selectors carry a singleton shape marker in ComponentIndex.
@@ -620,7 +641,17 @@ function _update_component_index(index)
     return index
 end
 
-function _foreach_update_leaf(f, dest::ComponentVector, src::ComponentVector, _)
+function _check_update_overlap(positions, axis, name, index)
+    selected = view(positions, index)
+    for other in keys(axis)
+        other === name && continue
+        isdisjoint(selected, view(positions, axis[other].idx)) ||
+            throw(ArgumentError("Overlapping destination indices for component $name"))
+    end
+    return selected
+end
+
+function _foreach_update_leaf(f, dest::ComponentVector, src::ComponentVector, _, layout)
     dest_axis = only(getaxes(dest))
     src_axis = only(getaxes(src))
     dest_data = getdata(dest)
@@ -632,13 +663,14 @@ function _foreach_update_leaf(f, dest::ComponentVector, src::ComponentVector, _)
         dest_zero_width = _is_zero_width_partition(dest_idx.ax)
         src_zero_width = _is_zero_width_partition(src_idx.ax)
         i, j = dest_idx.idx, src_idx.idx
+        selected = layout === nothing ? nothing : _check_update_overlap(getdata(layout), dest_axis, name, i)
         dest_scalar = i isa Integer && dest_idx.ax isa NullorFlatAxis
         src_scalar = j isa Integer && src_idx.ax isa NullorFlatAxis
         if dest_scalar || src_scalar
             if !(dest_scalar && src_scalar)
                 throw(ArgumentError("Incompatible structure for component $name"))
             end
-            _foreach_update_leaf(f, view(dest_data, i:i), view(src_data, j:j), name)
+            _foreach_update_leaf(f, view(dest_data, i:i), view(src_data, j:j), name, nothing)
         elseif dest_zero_width != src_zero_width
             throw(ArgumentError("Incompatible shape for component $name"))
         else
@@ -651,7 +683,11 @@ function _foreach_update_leaf(f, dest::ComponentVector, src::ComponentVector, _)
             src_ax = src_zero_width ? Axis(src_idx.ax) : src_idx.ax
             dest_component = ComponentArray(dest_view, dest_ax)
             src_component = ComponentArray(src_view, src_ax)
-            _foreach_update_leaf(f, dest_component, src_component, name)
+            # Follow the same selectors on the index layout, including repeated positions.
+            child_layout = if selected !== nothing && dest_component isa Union{ComponentVector, LazyArray}
+                ComponentArray(selected, dest_ax)
+            end
+            _foreach_update_leaf(f, dest_component, src_component, name, child_layout)
         end
     end
     return nothing
@@ -659,15 +695,23 @@ end
 
 _is_zero_width_partition(ax) = ax isa PartitionedAxis && iszero(prod(size(ax)))
 
-function _foreach_update_leaf(f, dest::LazyArray, src::LazyArray, key)
+function _foreach_update_leaf(f, dest::LazyArray, src::LazyArray, key, layout)
     size(dest) == size(src) || throw(ArgumentError("Incompatible shape for component $key"))
-    for (dest_record, src_record) in zip(dest, src)
-        _foreach_update_leaf(f, dest_record, src_record, key)
+    record_layouts = layout === nothing ? Iterators.repeated(nothing) : layout
+    seen = layout === nothing ? nothing : Set{Int}()
+    for (dest_record, src_record, record_layout) in zip(dest, src, record_layouts)
+        if record_layout !== nothing
+            positions = getdata(record_layout)
+            isdisjoint(seen, positions) ||
+                throw(ArgumentError("Overlapping destination indices for component $key"))
+            union!(seen, positions)
+        end
+        _foreach_update_leaf(f, dest_record, src_record, key, record_layout)
     end
     return nothing
 end
 
-function _foreach_update_leaf(f, dest, src, key)
+function _foreach_update_leaf(f, dest, src, key, _)
     if dest isa Union{ComponentArray, LazyArray} || src isa Union{ComponentArray, LazyArray}
         throw(ArgumentError("Incompatible structure for component $key"))
     end

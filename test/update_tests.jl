@@ -1,5 +1,6 @@
 using ComponentArrays
 using OffsetArrays: OffsetArray
+using StaticArrays: SVector
 using Test
 
 @testset "ComponentArray Update" begin
@@ -79,6 +80,29 @@ using Test
         @test_throws MethodError update_component_array(component_matrix, component_matrix)
         @test_throws MethodError update_component_array(named, component_matrix)
         @test_throws MethodError update_component_array(component_matrix, named)
+    end
+
+    @testset "Overlapping destination mappings" begin
+        top = ComponentVector([1, 2], Axis(x = 1, y = 1:2))
+        nested = ComponentVector([1, 2], Axis(block = ViewAxis(1:2, Axis(x = 1, y = 1:2))))
+        repeated = ComponentVector([1, 2], Axis(block = ViewAxis(SVector(1, 1), Axis(x = 1, y = 2))))
+        for (default, update) in (
+                (top, ComponentVector(x = 9)),
+                (nested, ComponentVector(block = (x = 9,))),
+                (repeated, ComponentVector(block = (x = 9,))),
+            )
+            @test_throws ArgumentError("Overlapping destination indices for component x") update_component_array(default, update)
+            @test getdata(default) == [1, 2]
+            @test getdata(update) == [9]
+        end
+        @test getdata(update_component_array(top, ComponentVector(unrelated = 9))) == [1, 2]
+
+        record_axis = ViewAxis(SVector(1, 2, 2, 1), PartitionedAxis(2, Axis(x = 1, y = 2)))
+        records = ComponentVector([1, 2], Axis(block = record_axis))
+        record_update = ComponentVector(block = [(x = 9,), (x = 8,)])
+        @test_throws ArgumentError("Overlapping destination indices for component block") update_component_array(records, record_update)
+        @test getdata(records) == [1, 2]
+        @test getdata(record_update) == [9, 8]
     end
 
     @testset "Integer scalar selectors" begin
@@ -169,6 +193,42 @@ using Test
         @test eltype(result) === eltype(default)
         @test collect(getdata(default)) == [1, 2, 3]
         @test getdata(update) == [9]
+    end
+
+    @testset "Base-only offset view" begin
+        script = """
+        using ComponentArrays
+        @assert all(id -> id.name != "OffsetArrays", keys(Base.loaded_modules))
+        storage = [1, 2, 3, 4, 5]
+        data = view(storage, Base.IdentityUnitRange(2:4))
+        default = ComponentVector(data, Axis(a = 2, b = 3:4))
+        update = ComponentVector(a = 9)
+        result = update_component_array(default, update)
+        @assert collect(getdata(result)) == [9, 3, 4]
+        @assert axes(getdata(result)) == axes(data)
+        @assert getaxes(result) == getaxes(default)
+        @assert eltype(result) === eltype(default)
+        result.b[1] = 8
+        @assert collect(getdata(result)) == [9, 8, 4]
+        @assert storage == [1, 2, 3, 4, 5]
+        @assert getdata(update) == [9]
+
+            range = Base.IdentityUnitRange(-2:0)
+            default = ComponentVector(range, Axis(a = -2, b = -1:0))
+            result = update_component_array(default, update)
+            @assert collect(getdata(result)) == [9, -1, 0]
+            @assert axes(getdata(result)) == axes(range)
+            @assert collect(range) == [-2, -1, 0]
+
+            data = view(storage, Base.IdentityUnitRange(1:3))
+            default = ComponentVector(data, Axis(a = 1, b = 2:3))
+            result = update_component_array(default, update)
+            @assert collect(getdata(result)) == [9, 2, 3]
+            @assert axes(getdata(result)) == axes(data)
+            @assert storage == [1, 2, 3, 4, 5]
+        """
+        project = dirname(Base.active_project())
+        @test success(run(ignorestatus(`$(Base.julia_cmd()) --startup-file=no --project=$project -e $script`)))
     end
 
     @testset "Empty backing element type" begin
