@@ -105,6 +105,20 @@ using Test
         @test getdata(record_update) == [9, 8]
     end
 
+    @testset "Repeated positions within a destination leaf" begin
+        indices = SVector(1, 1)
+        top = ComponentVector([1], Axis(x = ViewAxis(indices, Shaped1DAxis((2,)))))
+        nested = ComponentVector([1], Axis(block = ViewAxis(indices, Axis(x = 1:2))))
+        for (default, update) in (
+                (top, ComponentVector(x = [9, 8])),
+                (nested, ComponentVector(block = (x = [9, 8],))),
+            )
+            @test_throws ArgumentError("Overlapping destination indices for component x") update_component_array(default, update)
+            @test getdata(default) == [1]
+            @test getdata(update) == [9, 8]
+        end
+    end
+
     @testset "Integer scalar selectors" begin
         wide = ComponentVector(x = 9)
         narrow = ComponentVector([1, 2], Axis(x = Int32(1), y = 2))

@@ -577,8 +577,8 @@ The backing storage type may change to provide writable storage.
 
 Only matching names are updated, including within nested components and arrays of
 named records. A matching name with an incompatible structure or shape throws an
-`ArgumentError`. Updating a field whose backing indices overlap another named
-destination field also throws an `ArgumentError`. Both inputs are left intact.
+`ArgumentError`. Updating a field that repeats a backing index or overlaps another
+named destination field also throws an `ArgumentError`. Both inputs are left intact.
 Shape compatibility uses the stored component shape, since construction flattens arrays of named records.
 A record-array update containing only empty fields requires a zero-width destination
 partition because the flat layout omits the record count for zero-width partitions.
@@ -641,14 +641,15 @@ function _update_component_index(index)
     return index
 end
 
-function _check_update_overlap(positions, axis, name, index)
-    selected = view(positions, index)
-    for other in keys(axis)
-        other === name && continue
-        isdisjoint(selected, view(positions, axis[other].idx)) ||
-            throw(ArgumentError("Overlapping destination indices for component $name"))
+function _check_update_overlap(positions, name, axis = nothing, index = nothing)
+    if axis === nothing
+        allunique(positions) && return positions
+    else
+        selected = view(positions, index)
+        all(other -> other === name || isdisjoint(selected, view(positions, axis[other].idx)), keys(axis)) &&
+            return selected
     end
-    return selected
+    throw(ArgumentError("Overlapping destination indices for component $name"))
 end
 
 function _foreach_update_leaf(f, dest::ComponentVector, src::ComponentVector, _, layout)
@@ -663,7 +664,7 @@ function _foreach_update_leaf(f, dest::ComponentVector, src::ComponentVector, _,
         dest_zero_width = _is_zero_width_partition(dest_idx.ax)
         src_zero_width = _is_zero_width_partition(src_idx.ax)
         i, j = dest_idx.idx, src_idx.idx
-        selected = layout === nothing ? nothing : _check_update_overlap(getdata(layout), dest_axis, name, i)
+        selected = layout === nothing ? nothing : _check_update_overlap(getdata(layout), name, dest_axis, i)
         dest_scalar = i isa Integer && dest_idx.ax isa NullorFlatAxis
         src_scalar = j isa Integer && src_idx.ax isa NullorFlatAxis
         if dest_scalar || src_scalar
@@ -686,6 +687,8 @@ function _foreach_update_leaf(f, dest::ComponentVector, src::ComponentVector, _,
             # Follow the same selectors on the index layout, including repeated positions.
             child_layout = if selected !== nothing && dest_component isa Union{ComponentVector, LazyArray}
                 ComponentArray(selected, dest_ax)
+            else
+                selected
             end
             _foreach_update_leaf(f, dest_component, src_component, name, child_layout)
         end
@@ -711,11 +714,12 @@ function _foreach_update_leaf(f, dest::LazyArray, src::LazyArray, key, layout)
     return nothing
 end
 
-function _foreach_update_leaf(f, dest, src, key, _)
+function _foreach_update_leaf(f, dest, src, key, layout)
     if dest isa Union{ComponentArray, LazyArray} || src isa Union{ComponentArray, LazyArray}
         throw(ArgumentError("Incompatible structure for component $key"))
     end
     size(dest) == size(src) || throw(ArgumentError("Incompatible shape for component $key"))
+    layout === nothing || _check_update_overlap(layout, key)
     f(dest, src)
     return nothing
 end
