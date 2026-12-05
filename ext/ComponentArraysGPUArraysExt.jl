@@ -84,7 +84,7 @@ end
 
 # avoid calling into `initarray!`
 for (fname, op) in [
-        (:sum, :(Base.add_sum)), (:prod, :(Base.mul_prod)),
+        (:prod, :(Base.mul_prod)),
         (:maximum, :(Base.max)), (:minimum, :(Base.min)),
         (:all, :&), (:any, :|),
     ]
