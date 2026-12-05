@@ -69,7 +69,7 @@ run_qa(
                 # ExplicitImports treats an extension as a separate module, so these
                 # read as non-public cross-module accesses even though they never
                 # leave the package.
-                :_getindex, :recursive_eltype,
+                :_getindex, :recursive_eltype, :_merge_device_backed,
                 # Tracker non-public: its whole tracked-value interface. `data`,
                 # `extract_grad!`, `istracked`, `tracker`, `Grads` and `TrackedStyle`
                 # are what an array type has to hook to be trackable, and none of them
