@@ -50,6 +50,166 @@ end
         jlca3 = deepcopy(jlca)
         @test rmul!(jlca3, 2) == ComponentArray(jla .* 2, Axis(a = 1:2, b = 3:4))
     end
+
+    @testset "lmul!" begin
+        @testset "complex identity on real storage" begin
+            scalar = 1 + 0im
+            expected = Float32[Inf, 2, -Inf]
+            data = jl(expected)
+            x = ComponentArray(data, Axis(a = 1:3))
+            component_axes = getaxes(x)
+            cpu_result = try
+                invoke(LinearAlgebra.lmul!, Tuple{Number, AbstractArray}, scalar, expected)
+            catch error
+                error isa InexactError || rethrow()
+                error
+            end
+
+            if cpu_result isa InexactError
+                @test_throws "Scalar indexing is disallowed" LinearAlgebra.lmul!(scalar, x)
+                @test_throws InexactError (JLArrays.@allowscalar LinearAlgebra.lmul!(scalar, x))
+            else
+                @test LinearAlgebra.lmul!(scalar, x) === x
+            end
+            @test getdata(x) === data
+            @test getaxes(x) == component_axes
+            @test isequal(Array(data), expected)
+        end
+
+        @testset "complex identity on contiguous complex storage" begin
+            scalar = 1 + 0im
+            expected = ComplexF32[ComplexF32(Inf, 2), 3 + 4im]
+            data = jl(expected)
+            x = ComponentArray(data, Axis(a = 1:2))
+            invoke(LinearAlgebra.lmul!, Tuple{Number, AbstractArray}, scalar, expected)
+
+            @test LinearAlgebra.lmul!(scalar, x) === x
+            @test isequal(Array(data), expected)
+        end
+
+        @testset "complex identity on repeated indices" begin
+            scalar = 1 + 0im
+            expected = ComplexF32[ComplexF32(Inf, 2), 3 + 4im]
+            storage = jl(expected)
+            indices = [1, 1]
+            x = ComponentArray(view(storage, indices), Axis(a = 1:2))
+            invoke(LinearAlgebra.lmul!, Tuple{Number, AbstractArray}, scalar, view(expected, indices))
+
+            @test (JLArrays.@allowscalar LinearAlgebra.lmul!(scalar, x)) === x
+            @test isequal(Array(storage), expected)
+        end
+
+        @testset "contiguous storage" begin
+            data = jl(Float32[1, -3, 0.5, 4])
+            x = ComponentArray(data, Axis(a = 1:2, b = 3:4))
+            component_axes = getaxes(x)
+
+            @test LinearAlgebra.lmul!(-2.0f0, x) === x
+            @test getdata(x) === data
+            @test getaxes(x) == component_axes
+            @test Array(data) == Float32[-2, 6, -1, -8]
+        end
+
+        @testset "strided view" begin
+            storage = jl(Float32[1, 10, -3, 20, 0.5, 30, 4, 40])
+            data = view(storage, 1:2:7)
+            x = ComponentArray(data, Axis(a = 1:2, b = 3:4))
+            component_axes = getaxes(x)
+
+            @test LinearAlgebra.lmul!(-2.0f0, x) === x
+            @test getdata(x) === data
+            @test getaxes(x) == component_axes
+            @test Array(storage) == Float32[-2, 10, 6, 20, -1, 30, -8, 40]
+        end
+
+        @testset "stepped BigInt view" begin
+            expected = Float32[1, 2, 3]
+            storage = jl(expected)
+            indices = big(1):big(2):big(3)
+            x = ComponentArray(view(storage, indices), Axis(a = 1:2))
+            LinearAlgebra.lmul!(-2.0f0, view(expected, indices))
+
+            @test (JLArrays.@allowscalar LinearAlgebra.lmul!(-2.0f0, x)) === x
+            @test Array(storage) == expected
+            @test_throws "Scalar indexing is disallowed" LinearAlgebra.lmul!(-2.0f0, x)
+        end
+
+        @testset "reshaped strided view" begin
+            storage = jl(Float32[1, 10, -3, 20, 0.5, 30, 4, 40])
+            data = reshape(view(storage, 1:2:7), 2, 2)
+            x = ComponentArray(data, Axis(a = 1:2), Axis(b = 1:2))
+
+            @test LinearAlgebra.lmul!(-2.0f0, x) === x
+            @test Array(storage) == Float32[-2, 10, 6, 20, -1, 30, -8, 40]
+        end
+
+        @testset "empty storage" begin
+            data = jl(Float32[])
+            x = ComponentArray(data, Axis(a = 1:0))
+            component_axes = getaxes(x)
+
+            @test LinearAlgebra.lmul!(-2.0f0, x) === x
+            @test getdata(x) === data
+            @test getaxes(x) == component_axes
+            @test isempty(data)
+        end
+
+        @testset "inexact integer scaling" begin
+            input = [1; fill(2, 100_000)]
+            expected = copy(input)
+            data = jl(input)
+            x = ComponentArray(data, Axis(a = eachindex(input)))
+
+            @test_throws InexactError LinearAlgebra.lmul!(0.5f0, expected)
+            @test expected == input
+            @test_throws InexactError (JLArrays.@allowscalar LinearAlgebra.lmul!(0.5f0, x))
+            @test Array(data) == expected
+        end
+
+        @testset "checked arithmetic with $(typeof(scalar))" for (scalar, first_value, other_value, exception) in (
+                (Complex{Bool}(true, true), Complex{Bool}(true, true), Complex{Bool}(true, false), InexactError),
+                (2 // 1, typemax(Int) // 1, 1 // 1, OverflowError),
+            )
+            input = [first_value; fill(other_value, 100_000)]
+            expected = copy(input)
+            data = jl(input)
+            x = ComponentArray(data, Axis(a = eachindex(input)))
+
+            @test_throws exception LinearAlgebra.lmul!(scalar, expected)
+            @test expected == input
+            @test_throws exception (JLArrays.@allowscalar LinearAlgebra.lmul!(scalar, x))
+            @test Array(data) == expected
+        end
+
+        @testset "BigFloat scaling" begin
+            scalar = big"2.0"
+            expected = Float32[1, 2]
+            data = jl(expected)
+            x = ComponentArray(data, Axis(a = 1:2))
+            LinearAlgebra.lmul!(scalar, expected)
+
+            gpu_ext = Base.get_extension(ComponentArrays, :ComponentArraysGPUArraysExt)
+            @test !gpu_ext.can_broadcast_lmul(scalar, data)
+            @test (JLArrays.@allowscalar LinearAlgebra.lmul!(scalar, x)) === x
+            @test Array(data) == expected
+            @test_throws "Scalar indexing is disallowed" LinearAlgebra.lmul!(scalar, x)
+        end
+
+        @testset "repeated indices" begin
+            indices = fill(1, 1_000_001)
+            for _ in 1:12
+                storage = jl(Float32[1, 2])
+                data = view(storage, indices)
+                x = ComponentArray(data, Axis(a = eachindex(indices)))
+
+                @test_throws "Scalar indexing is disallowed" LinearAlgebra.lmul!(-1.0f0, x)
+                result = JLArrays.@allowscalar LinearAlgebra.lmul!(-1.0f0, x)
+                @test result === x
+                @test Array(storage) == Float32[-1, 2]
+            end
+        end
+    end
+
     @testset "mul!" begin
         left = Float32[1 2 3; 4 5 6]
         right = Float32[2 0; 1 3; 0 4]
