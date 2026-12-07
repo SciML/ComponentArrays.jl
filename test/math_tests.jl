@@ -1,5 +1,33 @@
 include("shared/test_setup.jl")
 
+@testset "sum!" begin
+    data = [2 3; -1 4; -2 -5]
+    source = ComponentMatrix(data, Axis(rows = 1:3), Axis(a = 1, b = 2))
+
+    for A in (data, source), mapped in (false, true), init in (nothing, true, false)
+        @testset "source=$(typeof(A)), mapped=$mapped, init=$init" begin
+            expected = mapped ? [9 50] : [-1 2]
+            if init === false
+                expected += [7 11]
+            end
+            args = mapped ? (abs2,) : ()
+            kwargs = init === nothing ? (;) : (; init)
+
+            r = ComponentMatrix([7 11], Axis(total = 1), Axis(a = 1, b = 2))
+            result = sum!(args..., r, A; kwargs...)
+            @test result === r
+            @test getdata(r) == expected
+            @test result[:total, :a] == expected[1]
+
+            row = ComponentVector(a = 7, b = 11)'
+            result = sum!(args..., row, A; kwargs...)
+            @test result === row
+            @test getdata(row) == expected
+            @test parent(result).a == expected[1]
+        end
+    end
+end
+
 a_t = collect(a')
 
 @test ca * ca' == collect(cmat)
