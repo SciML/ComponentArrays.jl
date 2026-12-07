@@ -3,6 +3,7 @@ module ComponentArraysGPUArraysExt
 using ComponentArrays
 using LinearAlgebra: LinearAlgebra, dot, mul!, norm
 using GPUArrays: GPUArrays, AbstractGPUArray
+using KernelAbstractions: get_backend
 using ComponentArrays: recursive_eltype
 using Adapt: adapt
 
@@ -14,6 +15,27 @@ const GPUComponentMatrix{T, Ax} = ComponentArray{T, 2, <:GPUArrays.AbstractGPUMa
 const GPUComponentVecorMat{
     T, Ax,
 } = Union{GPUComponentVector{T, Ax}, GPUComponentMatrix{T, Ax}}
+
+function ComponentArrays._check_update_component_storage(dest::AbstractArray, src::AbstractArray)
+    unsupported = ArgumentError(
+        "update_component_array requires two CPU inputs or one-based GPU arrays and supported views on the same backend."
+    )
+    function storage_backend(data)
+        if data isa AbstractGPUArray
+            backend = get_backend(data)
+        else
+            backing = parent(data)
+            (backing === data || !(backing isa AbstractArray)) && return nothing
+            backend = storage_backend(backing)
+            isnothing(backend) && return nothing
+        end
+        data isa GPUArrays.AnyGPUArray && all(ax -> first(ax) == 1, axes(data)) ||
+            throw(unsupported)
+        return backend
+    end
+    storage_backend(dest) == storage_backend(src) || throw(unsupported)
+    return nothing
+end
 
 @static if pkgversion(GPUArrays) < v"11"
     GPUArrays.backend(x::ComponentArray) = GPUArrays.backend(getdata(x))

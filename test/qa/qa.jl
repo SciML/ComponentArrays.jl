@@ -70,6 +70,8 @@ run_qa(
                 # read as non-public cross-module accesses even though they never
                 # leave the package.
                 :_getindex, :recursive_eltype,
+                # The GPU extension validates the storage used by structured updates.
+                :_check_update_component_storage,
                 # Tracker non-public: its whole tracked-value interface. `data`,
                 # `extract_grad!`, `istracked`, `tracker`, `Grads` and `TrackedStyle`
                 # are what an array type has to hook to be trackable, and none of them
