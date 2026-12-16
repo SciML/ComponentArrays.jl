@@ -26,13 +26,9 @@ end
 @testset "Issue 53" begin
     x0 = ComponentArray(x = ones(10))
     prob = ODEProblem((u, p, t) -> u, x0, (0.0, 1.0))
-    # Sundials CVODE_BDF doesn't support ComponentArrays directly (NVector conversion fails)
-    # Tracking: https://github.com/SciML/ComponentArrays.jl/issues/332
-    @test_broken begin
-        sol =
-            solve(prob, CVODE_BDF(linear_solver = :BCG), reltol = 1.0e-15, abstol = 1.0e-15)
-        sol(1)[1] ≈ exp(1)
-    end
+    sol = solve(prob, CVODE_BDF(linear_solver = :BCG), reltol = 1.0e-15, abstol = 1.0e-15)
+    @test sol.u[end] isa ComponentArray
+    @test sol(1)[1] ≈ exp(1)
 end
 
 @testset "Issue 55" begin
