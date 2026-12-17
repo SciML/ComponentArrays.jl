@@ -155,7 +155,15 @@ Base.@propagate_inbounds Base.setindex!(x::ComponentArray, v, ::Colon) = setinde
 Base.@propagate_inbounds Base.view(
     x::ComponentArray, idx::Vararg{ComponentArrays.FlatIdx}
 ) = view(getdata(x), idx...)
-Base.@propagate_inbounds Base.view(x::ComponentArray, idx...) = _getindex(view, x, toval.(idx)...)
+
+toviewindex(::AbstractAxis, i) = toval(i)
+toviewindex(::FlatAxis, i::Int) = i
+
+Base.@propagate_inbounds function Base.view(x::ComponentArray, idx...)
+    axs = getaxes(x)
+    inds = length(idx) == length(axs) ? map(toviewindex, axs, idx) : toval.(idx)
+    return _getindex(view, x, inds...)
+end
 
 Base.@propagate_inbounds Base.maybeview(
     x::ComponentArray, idx::ComponentArrays.FlatIdx,
@@ -168,15 +176,17 @@ Base.@propagate_inbounds Base.maybeview(
 
 # Generated get and set index methods to do all of the heavy lifting in the type domain
 @generated function _getindex(index_fun, x::ComponentArray, idx...)
-    ci = getindex.(getaxes(x), getval.(idx))
-    inds = map(i -> i.idx, ci)
-    axs = map(i -> i.ax, ci)
-    axs = remove_nulls(axs...)
-    if isa(axs, Tuple{})
-        return :(index_fun(getdata(x), $inds...))
-    else
-        return :(ComponentArray(index_fun(getdata(x), $inds...), $axs...))
+    ci = broadcast(getaxes(x), idx, ntuple(identity, length(idx))) do ax, i, dim
+        # A runtime Int on a flat axis drops the dimension.
+        if i === Int
+            return (:(idx[$dim]), NullAxis())
+        end
+        c = getindex(ax, getval(i))
+        return (QuoteNode(c.idx), c.ax)
     end
+    indexed = :(index_fun(getdata(x), $(first.(ci)...)))
+    axs = remove_nulls(last.(ci)...)
+    return isempty(axs) ? indexed : :(ComponentArray($indexed, $axs...))
 end
 
 @generated function _setindex!(x::ComponentArray, v, idx...)
