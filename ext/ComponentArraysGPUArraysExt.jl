@@ -42,6 +42,59 @@ LinearAlgebra.dot(x::AbstractGPUArray, y::GPUComponentArray) = dot(x, getdata(y)
 LinearAlgebra.norm(ca::GPUComponentArray, p::Real) = norm(getdata(ca), p)
 LinearAlgebra.rmul!(ca::GPUComponentArray, b::Number) = GPUArrays.generic_rmul!(ca, b)
 
+const GPUIndexRange = Union{AbstractUnitRange{<:Integer}, StepRange{<:Integer, <:Integer}}
+const UniqueGPUIndex = Union{
+    Integer, CartesianIndex, Colon, GPUIndexRange, LinearIndices,
+    CartesianIndices{<:Any, <:Tuple{Vararg{GPUIndexRange}}},
+}
+
+has_unique_gpu_indices(::Type) = false
+has_unique_gpu_indices(::Type{<:AbstractGPUArray}) = true
+has_unique_gpu_indices(::Type{<:SubArray{T, N, P, I}}) where {T, N, P, I <: Tuple{Vararg{UniqueGPUIndex}}} =
+    isbitstype(I) && has_unique_gpu_indices(P)
+has_unique_gpu_indices(::Type{<:Base.ReshapedArray{T, N, P}}) where {T, N, P} =
+    has_unique_gpu_indices(P)
+
+const LmulFloat = Union{Float16, Float32, Float64}
+const LmulInteger = Union{Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64}
+const LmulReal = Union{LmulFloat, LmulInteger}
+
+function can_broadcast_lmul(a::Number, data::AbstractArray{T}) where {T}
+    isbitstype(T) || return false
+    if T <: Union{Bool, LmulInteger}
+        typeof(a) === T || return false
+    else
+        T <: Union{LmulFloat, Complex{<:LmulFloat}} || return false
+        a isa Union{Bool, LmulReal, Complex{<:LmulReal}} || return false
+    end
+    return has_unique_gpu_indices(typeof(data)) && isbits(a) && promote_type(T, typeof(a)) === T
+end
+
+"""
+    LinearAlgebra.lmul!(a::Number, x::ComponentArray)
+
+Scale GPU-backed `x` in place and return it. The bulk path supports dense GPU
+arrays, views with unique destination indices and bits-typed index tuples, and
+reshapes of eligible storage covered by `AnyGPUArray`.
+
+Bulk scaling of `Bool` or built-in signed or unsigned integer storage up to 64
+bits requires a scalar of the same type. For `Float16`, `Float32`, `Float64`, and
+their complex counterparts, the scalar may also be a built-in real or complex
+number over these floating-point or integer types, or a `Bool`, when promotion
+preserves the storage element type. Other inputs use Julia's generic `lmul!` and
+its scalar-indexing rules.
+"""
+function LinearAlgebra.lmul!(a::Number, x::ComponentArray{T, N, <:GPUArrays.AnyGPUArray}) where {T, N}
+    data = getdata(x)
+    can_broadcast_lmul(a, data) || return invoke(LinearAlgebra.lmul!, Tuple{Number, AbstractArray}, a, x)
+    # LinearAlgebra a32a281742 added the shortcut, first bundled by Julia 2c2114ceed.
+    @static if VERSION >= v"1.13.0-DEV.592"
+        isone(a) && return x
+    end
+    data .= a .* data
+    return x
+end
+
 function Base.map(f, x::GPUComponentArray, args...)
     data = map(f, getdata(x), getdata.(args)...)
     return ComponentArray(data, getaxes(x))
