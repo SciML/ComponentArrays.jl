@@ -103,7 +103,7 @@ julia> x2[:b, :c]
 
 This example uses `@unpack` from [Parameters.jl](https://github.com/mauro3/Parameters.jl)
 for nice syntax. Example taken from:
-https://github.com/JuliaDiffEq/ModelingToolkit.jl/issues/36#issuecomment-536221300
+https://github.com/SciML/ModelingToolkit.jl/issues/36
 
 ```julia
 using ComponentArrays
