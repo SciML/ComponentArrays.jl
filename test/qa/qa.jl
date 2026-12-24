@@ -118,6 +118,9 @@ run_qa(
                 # KernelAbstractions non-public: `backend` is how a device-array type
                 # advertises its KA backend.
                 :backend,
+                # Base non-public: `reduced_index` is the hook Base's reductions with
+                # `dims` call on each axis (`sum(x; dims)`, `mean(x; dims)`, ...).
+                :reduced_index,
             ),
         ),
         # StaticArraysCore.StaticArray is not declared public there yet.

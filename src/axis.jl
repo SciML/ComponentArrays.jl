@@ -440,3 +440,7 @@ Base.length(ax::CombinedAxis) = lastindex(ax) - firstindex(ax) + 1
 function Base.CartesianIndices(ax::Tuple{CombinedAxis, Vararg{CombinedAxis}})
     return CartesianIndices(_array_axis.(ax))
 end
+
+# Reducing over a dimension (`sum(x; dims)`, `mean(x; dims)`, ...) collapses it to
+# length 1, so the component axis of that dimension no longer applies.
+Base.reduced_index(ax::CombinedAxis) = Base.reduced_index(_array_axis(ax))

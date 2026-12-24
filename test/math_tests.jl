@@ -28,6 +28,22 @@ include("shared/test_setup.jl")
     end
 end
 
+@testset "reductions with dims (issue #261)" begin
+    data = reshape(1.0:18.0, 6, 3)
+    X = ComponentMatrix(data, Axis(S = 1:2, I = 3:4, R = 5:6), FlatAxis())
+    Y = ComponentMatrix(data[1:3, 1:2], Axis(rows = 1:3), Axis(a = 1, b = 2))
+
+    for f in (sum, prod, maximum, minimum), dims in (1, 2, (1, 2))
+        @test f(X; dims) == f(data; dims)
+        @test f(Y; dims) == f(data[1:3, 1:2]; dims)
+    end
+
+    # The dimension that is not reduced keeps its component axis
+    @test sum(X; dims = 2)[:S, 1] == [21.0, 24.0]
+    @test sum(Y; dims = 1)[1, :b] == 24.0
+    @test sum(Y; dims = 2)[:rows, 1] == [8.0, 10.0, 12.0]
+end
+
 a_t = collect(a')
 
 @test ca * ca' == collect(cmat)
