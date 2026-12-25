@@ -1,0 +1,137 @@
+using ComponentArrays
+using JLArrays, LinearAlgebra
+using Test
+
+JLArrays.allowscalar(false)
+
+jla = jl(collect(1:4))
+jlca = ComponentArray(jla, Axis(a = 1:2, b = 3:4))
+
+@testset "Broadcasting" begin
+    @test identity.(jlca + jla) ./ 2 == jlca
+
+    @test getdata(map(identity, jlca)) isa JLArray
+    @test all(==(0), map(-, jlca, jla))
+    @test all(map(-, jlca, jlca) .== 0)
+    @test all(==(0), map(-, jla, jlca)) broken = (pkgversion(JLArrays.GPUArrays) ≥ v"11")
+
+    @test any(==(1), jlca)
+    @test count(>(2), jlca) == 2
+
+    # Make sure mapreducing multiple arrays works
+    @test mapreduce(==, +, jlca, jla) == 4
+    @test mapreduce(abs2, +, jlca) == 30
+
+    @test all(map(sin, jlca) .== sin.(jlca) .== sin.(jla) .≈ sin.(1:4))
+
+    # Issue #179
+    @test similar(jlca, 5) isa typeof(jla)
+end
+
+@testset "adapt" begin
+    x = [1 2; 3 4]
+    jlx = JLArrays.Adapt.adapt(typeof(jlca), x)
+    @test jlx isa JLArray
+end
+
+@testset "Linear Algebra" begin
+    @testset "sum!" begin
+        data = jl([2 3; -1 4; -2 -5])
+        source = ComponentMatrix(data, Axis(rows = 1:3), Axis(a = 1, b = 2))
+
+        for A in (data, source), mapped in (false, true), init in (nothing, true, false)
+            @testset "source=$(typeof(A)), mapped=$mapped, init=$init" begin
+                expected = mapped ? [9 50] : [-1 2]
+                if init === false
+                    expected += [7 11]
+                end
+                args = mapped ? (abs2,) : ()
+                kwargs = init === nothing ? (;) : (; init)
+
+                r = ComponentMatrix(jl([7 11]), Axis(total = 1), Axis(a = 1, b = 2))
+                result = sum!(args..., r, A; kwargs...)
+                same_destination = result === r
+                @test same_destination
+                @test Array(getdata(r)) == expected
+                @test Array(getdata(result[:, :a])) == expected[:, 1]
+            end
+        end
+
+        r = jl([7 11])
+        @test sum!(r, source) === r
+        @test Array(r) == [-1 2]
+
+        r = jl([7 11])
+        @test sum!(abs2, r, source; init = false) === r
+        @test Array(r) == [16 61]
+
+        column = ComponentVector(jl([0, 0, 0]), Axis(totals = 1:3))
+        result = sum!(column, data)
+        same_destination = result === column
+        @test same_destination
+        @test Array(column.totals) == [5, 3, -7]
+    end
+
+    @testset "fill!" begin
+        jlca2 = deepcopy(jlca)
+        jlca2 = fill!(jlca2, 2)
+        @test jlca2 == ComponentArray(jl([2, 2, 2, 2]), Axis(a = 1:2, b = 3:4))
+    end
+
+    @testset "norm" begin
+        @test norm(jlca, 2) == norm(jla, 2)
+        @test norm(jlca, Inf) == norm(jla, Inf)
+    end
+
+    @testset "rmul!" begin
+        jlca3 = deepcopy(jlca)
+        @test rmul!(jlca3, 2) == ComponentArray(jla .* 2, Axis(a = 1:2, b = 3:4))
+    end
+    @testset "mul!" begin
+        left = Float32[1 2 3; 4 5 6]
+        right = Float32[2 0; 1 3; 0 4]
+        initial = Float32[1 2; 3 4]
+        α, β = 2.0f0, 3.0f0
+        expected = α * (left * right) + β * initial
+
+        for wrap_C in (false, true), wrap_A in (false, true), wrap_B in (false, true)
+            @testset "wrapped operands (C, A, B) = ($wrap_C, $wrap_A, $wrap_B)" begin
+                C = jl(initial)
+                A = jl(left)
+                B = jl(right)
+                C = wrap_C ? ComponentArray(C, Axis(c = 1:2), Axis(c = 1:2)) : C
+                A = wrap_A ? ComponentArray(A, Axis(a = 1:2), Axis(a = 1:3)) : A
+                B = wrap_B ? ComponentArray(B, Axis(b = 1:3), Axis(b = 1:2)) : B
+                @test mul!(C, A, B, α, β) === C
+                @test Array(getdata(C)) == expected
+            end
+        end
+
+        A = jlca .* jlca'
+        @test_nowarn mul!(deepcopy(A), A, A, 1, 2)
+        @test_nowarn mul!(deepcopy(A), A', A', 1, 2)
+        @test_nowarn mul!(deepcopy(A), A', A, 1, 2)
+        @test_nowarn mul!(deepcopy(A), A, A', 1, 2)
+        @test_nowarn mul!(deepcopy(A), A, getdata(A'), 1, 2)
+        @test_nowarn mul!(deepcopy(A), getdata(A'), A, 1, 2)
+        @test_nowarn mul!(deepcopy(A), getdata(A'), getdata(A'), 1, 2)
+        @test_nowarn mul!(deepcopy(A), transpose(A), A, 1, 2)
+        @test_nowarn mul!(deepcopy(A), A, transpose(A), 1, 2)
+        @test_nowarn mul!(deepcopy(A), transpose(A), transpose(A), 1, 2)
+        @test_nowarn mul!(deepcopy(A), transpose(getdata(A)), A, 1, 2)
+        @test_nowarn mul!(deepcopy(A), A, transpose(getdata(A)), 1, 2)
+        @test_nowarn mul!(deepcopy(A), transpose(getdata(A)), transpose(getdata(A)), 1, 2)
+        @test_nowarn mul!(deepcopy(A), transpose(A), A', 1, 2)
+        @test_nowarn mul!(deepcopy(A), A', transpose(A), 1, 2)
+    end
+end
+
+@testset "merge" begin
+    x = ComponentArray(jl([1.0, 2.0, 3.0]), Axis(a = 1, b = 2:3))
+    y = ComponentArray(jl([4.0, 5.0, 6.0]), Axis(b = 1, c = 2:3))
+    m = merge(x, y)
+    @test getdata(m) isa JLArray
+    @test keys(m) == (:a, :b, :c)
+    @test Array(getdata(m)) == [1.0, 4.0, 5.0, 6.0]
+    @test getaxes(m)[1] == Axis(a = 1, b = 2, c = 3:4)
+end
