@@ -568,3 +568,70 @@ julia> sum(prod(ca[k]) for k in valkeys(ca))
     return :($k)
 end
 valkeys(ca::ComponentVector) = valkeys(getaxes(ca)[1])
+
+"""
+    merge(cvec1::ComponentVector, cvecs::ComponentVector...)
+
+Construct a new `ComponentVector` by merging two or more existing ones, in a left-associative
+manner. Keys keep the order in which they first appear. If a top-level key is present in
+two or more inputs, the right-most input replaces the whole component, including its nested
+keys and shape. The element type of the result is promoted to fit all inputs.
+
+All inputs must be backed by the same kind of array: the result is allocated like the inputs
+and mixing backends (for example a `Vector` with a GPU array) is not supported.
+
+# Examples
+```jldoctest
+julia> using ComponentArrays
+
+julia> c1 = ComponentArray(a=1.2, b=2.3)
+ComponentVector{Float64}(a = 1.2, b = 2.3)
+
+julia> c2 = ComponentArray(a=1, h=4)
+ComponentVector{Int64}(a = 1, h = 4)
+
+julia> merge(c1, c2)
+ComponentVector{Float64}(a = 1.0, b = 2.3, h = 4.0)
+
+julia> merge(c2, c1)
+ComponentVector{Float64}(a = 1.2, h = 4.0, b = 2.3)
+```
+"""
+Base.merge(ca::ComponentVector) = ca
+function Base.merge(ca1::ComponentVector, ca2::ComponentVector)
+    T = promote_type(eltype(ca1), eltype(ca2))
+    ax, srcs = _merge_layout(getaxes(ca1)[1], getaxes(ca2)[1])
+    arrs = (getdata(ca1), getdata(ca2))
+    slices = map(srcs) do (which, rng)
+        return T.(view(arrs[which], rng))
+    end
+    data = isempty(slices) ? similar(arrs[1], T, 0) : reduce(vcat, slices)
+    return ComponentArray(data, (ax,))
+end
+function Base.merge(ca1::ComponentVector, ca2::ComponentVector, cs::ComponentVector...)
+    return merge(merge(ca1, ca2), cs...)
+end
+
+_view_range(inds::Integer) = inds:inds
+_view_range(inds) = inds
+
+@generated function _merge_layout(::Axis{Map1}, ::Axis{Map2}) where {Map1, Map2}
+    ks = (keys(Map1)..., filter(k -> !haskey(Map1, k), collect(keys(Map2)))...)
+    entries = Pair{Symbol, Any}[]
+    srcs = Tuple{Int, UnitRange{Int}}[]
+    offset = 0
+    for k in ks
+        which, val = haskey(Map2, k) ? (2, Map2[k]) : (1, Map1[k])
+        inds = val isa ViewAxis ? viewindex(val) : val
+        rng = _view_range(inds)
+        n = length(rng)
+        shift = offset - (first(rng) - 1)
+        newinds = inds .+ shift
+        newval = val isa ViewAxis ? ViewAxis(newinds, val.ax) : newinds
+        push!(entries, k => newval)
+        push!(srcs, (which, UnitRange{Int}(first(rng), last(rng))))
+        offset += n
+    end
+    ax = Axis(NamedTuple{Tuple(first.(entries))}(Tuple(last.(entries))))
+    return :(($ax, $(Tuple(srcs))))
+end

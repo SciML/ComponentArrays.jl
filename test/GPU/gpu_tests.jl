@@ -125,3 +125,13 @@ end
         @test_nowarn mul!(deepcopy(A), A', transpose(A), 1, 2)
     end
 end
+
+@testset "merge" begin
+    x = ComponentArray(jl([1.0, 2.0, 3.0]), Axis(a = 1, b = 2:3))
+    y = ComponentArray(jl([4.0, 5.0, 6.0]), Axis(b = 1, c = 2:3))
+    m = merge(x, y)
+    @test getdata(m) isa JLArray
+    @test keys(m) == (:a, :b, :c)
+    @test Array(getdata(m)) == [1.0, 4.0, 5.0, 6.0]
+    @test getaxes(m)[1] == Axis(a = 1, b = 2, c = 3:4)
+end
