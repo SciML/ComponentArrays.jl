@@ -138,7 +138,11 @@ Base.@propagate_inbounds function Base.getindex(x::ComponentArray, idx::Vararg{F
 end
 Base.@propagate_inbounds Base.getindex(x::ComponentArray, ::Colon) = getdata(x)[:]
 Base.@propagate_inbounds Base.getindex(x::ComponentArray, ::Colon, ::Vararg{Colon}) = x
-@inline Base.getindex(x::ComponentArray, idx...) = getindex(x, toval.(idx)...)
+Base.@propagate_inbounds function Base.getindex(x::ComponentArray, idx...)
+    axs = getaxes(x)
+    inds = length(idx) == length(axs) ? map(toviewindex, axs, idx) : toval.(idx)
+    return _getindex(getindex, x, inds...)
+end
 @inline Base.getindex(x::ComponentArray, idx::Val, idxs::Vararg{Val}) =
     _getindex(getindex, x, idx, idxs...)
 
