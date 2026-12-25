@@ -157,7 +157,7 @@ Base.@propagate_inbounds Base.view(
 ) = view(getdata(x), idx...)
 
 toviewindex(::AbstractAxis, i) = toval(i)
-toviewindex(::FlatAxis, i::Int) = i
+toviewindex(::FlatAxis, i::Integer) = i
 
 Base.@propagate_inbounds function Base.view(x::ComponentArray, idx...)
     axs = getaxes(x)
@@ -177,8 +177,8 @@ Base.@propagate_inbounds Base.maybeview(
 # Generated get and set index methods to do all of the heavy lifting in the type domain
 @generated function _getindex(index_fun, x::ComponentArray, idx...)
     ci = broadcast(getaxes(x), idx, ntuple(identity, length(idx))) do ax, i, dim
-        # A runtime Int on a flat axis drops the dimension.
-        if i === Int
+        # A runtime Integer on a flat axis drops the dimension.
+        if i <: Integer
             return (:(idx[$dim]), NullAxis())
         end
         c = getindex(ax, getval(i))
