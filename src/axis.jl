@@ -207,8 +207,6 @@ ShapedAxis(shape::Tuple{<:Int}) = Shaped1DAxis{shape}()
 Shaped1DAxis(shape::Tuple{<:Int}) = Shaped1DAxis{shape}()
 Base.length(::Shaped1DAxis{Shape}) where {Shape} = only(Shape)
 
-const Shape = ShapedAxis
-
 unshape(ax) = ax
 unshape(ax::ShapedAxis) = Axis(indexmap(ax))
 unshape(ax::Shaped1DAxis) = Axis(indexmap(ax))
@@ -261,8 +259,6 @@ function PartitionedAxis{PartSz, IdxMap, Ax}() where {PartSz, IdxMap, Ax}
     return PartitionedAxis(PartSz, Ax())
 end
 PartitionedAxis(PartSz, IdxMap) = PartitionedAxis(PartSz, Axis(IdxMap))
-
-const Partition = PartitionedAxis
 
 Base.size(::PartitionedAxis{PartSz, IdxMap}) where {PartSz, IdxMap} = PartSz
 Base.size(::Type{PartitionedAxis{PartSz, IdxMap}}) where {PartSz, IdxMap} = PartSz
@@ -334,7 +330,6 @@ function Base.iterate(
     return iterate(Inds, idx)
 end
 
-const View = ViewAxis
 const NullOrFlatView{Inds, IdxMap} = ViewAxis{Inds, IdxMap, <:NullorFlatAxis}
 
 viewindex(::ViewAxis{Inds, IdxMap}) where {Inds, IdxMap} = Inds
@@ -350,7 +345,6 @@ Axis(::Number) = NullAxis()
 Axis(::NamedTuple{()}) = FlatAxis()
 Axis(x) = FlatAxis()
 
-const NotShapedAxis = Union{Axis{IdxMap}, FlatAxis, NullAxis, Shaped1DAxis} where {IdxMap}
 const NotPartitionedAxis = Union{
     Axis{IdxMap}, FlatAxis, NullAxis, ShapedAxis{Shape}, Shaped1DAxis,
 } where {Shape, IdxMap}

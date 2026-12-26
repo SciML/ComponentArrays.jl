@@ -251,10 +251,6 @@ function ComponentMatrix{T}() where {T}
     return ComponentMatrix(Array{T}(undef, 0, 0), (FlatAxis(), FlatAxis()))
 end
 
-const CArray = ComponentArray
-const CVector = ComponentVector
-const CMatrix = ComponentMatrix
-
 const AdjOrTrans{T, A} = Union{Adjoint{T, A}, Transpose{T, A}}
 const AdjOrTransComponentArray{
     T, A,
@@ -273,9 +269,6 @@ const AbstractComponentArray{T} = Union{
 } where {T}
 const AbstractComponentVecOrMat{T} = Union{
     ComponentVecOrMat{T}, AdjOrTransComponentVecOrMat{T},
-} where {T}
-const AbstractComponentVector{T} = Union{
-    ComponentVector{T}, AdjOrTransComponentVector{T},
 } where {T}
 const AbstractComponentMatrix{T} = Union{
     ComponentMatrix{T}, AdjOrTransComponentMatrix{T},

@@ -12,9 +12,6 @@ struct LazyArray{T, N, G} <: AbstractArray{T, N}
     end
 end
 
-const LazyVector{T, G} = LazyArray{T, 1, G}
-const LazyMatrix{T, G} = LazyArray{T, 2, G}
-
 Base.getindex(a::LazyArray, i...) = _un_iter(getfield(a, :gen), i)
 
 function Base.setindex!(a::LazyArray, val, i...)
