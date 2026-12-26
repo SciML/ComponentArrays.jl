@@ -574,6 +574,7 @@ valkeys(ca::ComponentVector) = valkeys(getaxes(ca)[1])
 
 Update a ComponentArray with values from another ComponentArray while preserving structure and type stability.
 Only matching entries are updated, allowing for partial updates of nested structures.
+Only `ComponentVector` inputs are supported, and the returned array may use a different backing type than `default`.
 
 # Arguments
 - `default::ComponentArray{T}`: The ComponentArray to update, serving as both template and target
