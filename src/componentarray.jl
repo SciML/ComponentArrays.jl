@@ -601,11 +601,14 @@ function update_component_array(default::ComponentArray{T}, update::ComponentArr
             update_val = update[key]
             default_val = default[key]
 
-            if default_val isa ComponentArray && update_val isa ComponentArray
-                # Recursively update nested ComponentArrays
+            if default_val isa ComponentArray || update_val isa ComponentArray
+                # Nested structures must match on both sides
+                default_val isa ComponentArray && update_val isa ComponentArray ||
+                    throw(ArgumentError(lazy"Cannot update `$key`: structure differs between default and update"))
                 result[key] = update_component_array(default_val, update_val)
             else
-                # Direct update for leaf values
+                size(update_val) == size(default_val) ||
+                    throw(ArgumentError(lazy"Cannot update `$key`: size $(size(update_val)) differs from $(size(default_val))"))
                 result[key] = update_val
             end
         end
