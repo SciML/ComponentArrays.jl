@@ -568,3 +568,63 @@ julia> sum(prod(ca[k]) for k in valkeys(ca))
     return :($k)
 end
 valkeys(ca::ComponentVector) = valkeys(getaxes(ca)[1])
+
+"""
+    update_component_array(default::ComponentVector, update::ComponentVector)
+
+Update a ComponentVector with values from another ComponentVector while preserving structure.
+Only matching entries are updated, allowing for partial updates of nested structures.
+A partitioned field (an array of component layouts) is updated record by record, matching
+the records by position and their entries by name; the two partitions must have the same
+number of records.
+Only `ComponentVector` inputs are supported, and the returned array may use a different backing type than `default`.
+
+# Arguments
+- `default::ComponentVector`: The ComponentVector to update, serving as both template and target
+- `update::ComponentVector`: The ComponentVector containing the new values
+
+# Returns
+- A new ComponentVector with the axes and element type of `default`, possibly with different backing storage. Neither input is modified.
+
+# Example
+```julia
+default = ComponentArray(sig = (mu = 1.0, sigma = 2.0), bg = 3.0)
+update = ComponentArray(sig = (mu = 1.1,), bg = 3.3)
+result = update_component_array(default, update)
+# result.sig.mu == 1.1
+# result.sig.sigma == 2.0
+# result.bg == 3.3
+```
+"""
+function update_component_array(default::ComponentVector, update::ComponentVector)
+    result = copy(default)
+    _update_component_array!(result, update)
+    return result
+end
+
+function _update_component_array!(result::ComponentArray, update::ComponentArray)
+    for key in propertynames(update)
+        hasproperty(result, key) || continue
+        update_val = update[key]
+        result_val = getproperty(result, key)
+
+        if result_val isa ComponentArray || update_val isa ComponentArray
+            # Nested structures must match on both sides
+            result_val isa ComponentArray && update_val isa ComponentArray ||
+                throw(ArgumentError(lazy"Cannot update `$key`: structure differs between default and update"))
+            _update_component_array!(result_val, update_val)
+        elseif result_val isa LazyArray || update_val isa LazyArray
+            # Partitioned fields are updated record by record, writing through views of `result`
+            result_val isa LazyArray && update_val isa LazyArray && size(result_val) == size(update_val) ||
+                throw(ArgumentError(lazy"Cannot update `$key`: partitions differ between default and update"))
+            for i in eachindex(result_val)
+                _update_component_array!(result_val[i], update_val[i])
+            end
+        else
+            size(update_val) == size(result_val) ||
+                throw(ArgumentError(lazy"Cannot update `$key`: size $(size(update_val)) differs from $(size(result_val))"))
+            result[key] = update_val
+        end
+    end
+    return result
+end
