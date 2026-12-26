@@ -51,4 +51,19 @@ using Test
     @test !hasproperty(result_nonexist, :nonexistent)
     @test typeof(result_nonexist) == typeof(default)
     @test getaxes(result_nonexist) == getaxes(default)
+
+    # Test 5: Structural mismatch at a known key is rejected, not written positionally
+    mismatch_default = ComponentArray(block = (a = 1.0, b = 2.0), top = 3.0)
+    mismatch_update = ComponentArray(block = [10.0, 20.0])
+    @test_throws ArgumentError update_component_array(mismatch_default, mismatch_update)
+    @test mismatch_default.block.a ≈ 1.0
+    @test mismatch_default.block.b ≈ 2.0
+
+    vector_default = ComponentArray(block = [1.0, 2.0], top = 3.0)
+    @test_throws ArgumentError update_component_array(vector_default, ComponentArray(block = (a = 10.0,)))
+    @test vector_default.block == [1.0, 2.0]
+
+    matrix_default = ComponentArray(block = [1.0 2.0; 3.0 4.0], top = 5.0)
+    @test_throws ArgumentError update_component_array(matrix_default, ComponentArray(block = [1.0, 2.0, 3.0, 4.0]))
+    @test matrix_default.block == [1.0 2.0; 3.0 4.0]
 end
