@@ -15,6 +15,10 @@ Base.similar(x::ComponentArray, dims::Vararg{Int}) = similar(getdata(x), dims...
 function Base.similar(x::ComponentArray, ::Type{T}, dims::Vararg{Int}) where {T}
     return similar(getdata(x), T, dims...)
 end
+Base.similar(x::ComponentArray, dims::Tuple{Vararg{Int}}) = similar(getdata(x), dims)
+function Base.similar(x::ComponentArray, ::Type{T}, dims::Tuple{Vararg{Int}}) where {T}
+    return similar(getdata(x), T, dims)
+end
 Base.similar(x::AbstractArray, dims::CombinedAnyDims) = _similar(x, dims)
 Base.similar(x::AbstractArray, dims::AnyCombinedAnyDims) = _similar(x, dims)
 Base.similar(x::AbstractArray, dims::CombinedCombinedAnyDims) = _similar(x, dims)

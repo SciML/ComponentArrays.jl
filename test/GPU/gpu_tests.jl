@@ -26,6 +26,17 @@ jlca = ComponentArray(jla, Axis(a = 1:2, b = 3:4))
 
     # Issue #179
     @test similar(jlca, 5) isa typeof(jla)
+
+    # Tuple dimensions forward to the backing array as well
+    @test similar(jlca, (5,)) isa typeof(jla)
+    @test similar(jlca, Float32, 5) isa JLArray{Float32, 1}
+    @test similar(jlca, Float32, (5,)) isa JLArray{Float32, 1}
+    @test size(similar(jlca, (5,))) == (5,)
+    @test similar(jlca, (2, 3)) isa JLArray{Int, 2}
+    @test size(similar(jlca, Float32, (2, 3))) == (2, 3)
+    @test similar(jlca, Float32, (2, 3)) isa JLArray{Float32, 2}
+    # What Zygote's `_flat_gpu` does; must not scalar-index a host array
+    @test Array(similar(jlca, eltype(jlca), size(jlca)) .= jlca) == 1:4
 end
 
 @testset "adapt" begin
