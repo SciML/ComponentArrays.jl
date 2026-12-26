@@ -39,6 +39,17 @@ jlca = ComponentArray(jla, Axis(a = 1:2, b = 3:4))
     @test Array(similar(jlca, eltype(jlca), size(jlca)) .= jlca) == 1:4
 end
 
+@testset "Only winning merge fields require CPU storage" begin
+    cpu = ComponentVector(a = 7)
+    for selector in (1, 1:2), data in (jla, view(jla, 1:2:4))
+        source = ComponentVector(data, Axis(a = selector))
+        @test_throws ArgumentError merge(cpu, source)
+        @test_throws r"field a .*require CPU storage" merge(cpu, source)
+        @test merge(source) === source
+        @test merge(source, cpu).a === 7
+    end
+end
+
 @testset "adapt" begin
     x = [1 2; 3 4]
     jlx = JLArrays.Adapt.adapt(typeof(jlca), x)

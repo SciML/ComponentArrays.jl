@@ -15,6 +15,8 @@ const GPUComponentVecorMat{
     T, Ax,
 } = Union{GPUComponentVector{T, Ax}, GPUComponentMatrix{T, Ax}}
 
+ComponentArrays._merge_device_backed(::AbstractGPUArray) = true
+
 @static if pkgversion(GPUArrays) < v"11"
     GPUArrays.backend(x::ComponentArray) = GPUArrays.backend(getdata(x))
 
