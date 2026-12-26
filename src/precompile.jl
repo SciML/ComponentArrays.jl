@@ -8,4 +8,16 @@ using PrecompileTools: @compile_workload
     getdata(component)
     getaxes(component)
     axes(component)
+
+    # Mixed scalar, vector and nested NamedTuple components
+    nested = ComponentArray(a = 5.0, b = [1.0, 2.0], c = (d = 3.0, e = [4.0, 5.0]))
+    nested.a
+    nested.b
+    nested.c.d
+    nested.c.e
+    nested[:b]
+    nested[:c]
+    nested[1:2]
+    getdata(nested)
+    getaxes(nested)
 end
