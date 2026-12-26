@@ -15,24 +15,10 @@ const GPUComponentVecorMat{
     T, Ax,
 } = Union{GPUComponentVector{T, Ax}, GPUComponentMatrix{T, Ax}}
 
-@static if pkgversion(GPUArrays) < v"11"
-    GPUArrays.backend(x::ComponentArray) = GPUArrays.backend(getdata(x))
-
-    function Base.fill!(A::GPUComponentArray{T}, x) where {T}
-        length(A) == 0 && return A
-        GPUArrays.gpu_call(A, convert(T, x)) do ctx, a, val
-            idx = GPUArrays.@linearidx(a)
-            @inbounds a[idx] = val
-            return
-        end
-        return A
-    end
-else
-    function Base.fill!(A::GPUComponentArray{T}, x) where {T}
-        length(A) == 0 && return A
-        ComponentArrays.fill_componentarray_ka!(A, x)
-        return A
-    end
+function Base.fill!(A::GPUComponentArray{T}, x) where {T}
+    length(A) == 0 && return A
+    ComponentArrays.fill_componentarray_ka!(A, x)
+    return A
 end
 
 LinearAlgebra.dot(x::GPUComponentArray, y::GPUComponentArray) = dot(getdata(x), getdata(y))
