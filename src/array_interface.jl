@@ -178,18 +178,72 @@ Base.@propagate_inbounds Base.maybeview(
     idxs::Vararg{Union{Symbol, Val, KeepIndex}}
 ) = _getindex(Base.maybeview, x, toval(idx), toval.(idxs)...)
 
+const ABSTRACTARRAY_VIEW = which(view, Tuple{AbstractArray, Vararg{Any}})
+const ABSTRACTARRAY_GETINDEX = which(getindex, Tuple{AbstractArray, Vararg{Any}})
+const StandardArrayIndex = Union{
+    Bool, Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128,
+    BigInt, UnitRange{Int}, Colon,
+}
+
+@inline function normalized_runtime_indices(_, data::Array, inds::Tuple{Vararg{StandardArrayIndex}})
+    return Base.to_indices(data, inds)
+end
+function normalized_runtime_indices(index_fun, data, inds)
+    fallback = index_fun === view ? ABSTRACTARRAY_VIEW : ABSTRACTARRAY_GETINDEX
+    method = which(Tuple{typeof(index_fun), typeof(data), map(typeof, inds)...})
+    return method === fallback ? Base.to_indices(data, inds) : nothing
+end
+
+normalized_index_width(_) = 1
+normalized_index_width(::CartesianIndex{N}) where {N} = N
+normalized_index_width(::CartesianIndices{N}) where {N} = max(1, N)
+
+@inline function runtime_axes(axs, inds, normalized)
+    # Cartesian selectors can expand to several entries in Base.to_indices.
+    widths = map(normalized_index_width, inds)
+    return map(axs, accumulate(+, widths), widths) do ax, last_pos, width
+        ax !== nothing && return ax
+        return normalized[last_pos - width + 1] isa Integer ? NullAxis() : FlatAxis()
+    end
+end
+
+Base.@propagate_inbounds function getindex_runtime(index_fun, data, inds, axs)
+    normalized = normalized_runtime_indices(index_fun, data, inds)
+    if normalized !== nothing
+        indexed = index_fun(data, normalized...)
+        return ComponentArray(indexed, remove_nulls(runtime_axes(axs, inds, normalized)...)...)
+    end
+
+    # A specialized lookup can interpret the original selector itself.
+    indexed = index_fun(data, inds...)
+    retained = ndims(indexed) - count(ax -> !(ax isa Union{Nothing, NullAxis}), axs)
+    if retained == 0
+        resolved_axes = map(ax -> ax === nothing ? NullAxis() : ax, axs)
+    elseif retained == count(isnothing, axs)
+        resolved_axes = map(ax -> ax === nothing ? FlatAxis() : ax, axs)
+    else
+        resolved_axes = runtime_axes(axs, inds, Base.to_indices(data, inds))
+    end
+    return ComponentArray(indexed, remove_nulls(resolved_axes...)...)
+end
+
 # Generated get and set index methods to do all of the heavy lifting in the type domain
 @generated function _getindex(index_fun, x::ComponentArray, idx...)
     ci = broadcast(getaxes(x), idx, ntuple(identity, length(idx))) do ax, i, dim
-        # A runtime Integer on a flat axis drops the dimension.
-        if i <: Integer
-            return (:(idx[$dim]), NullAxis())
+        if ax isa FlatAxis && i <: Integer
+            return (:(idx[$dim]), nothing)
         end
         c = getindex(ax, getval(i))
         return (QuoteNode(c.idx), c.ax)
     end
-    indexed = :(index_fun(getdata(x), $(first.(ci)...)))
-    axs = remove_nulls(last.(ci)...)
+    inds = first.(ci)
+    axs = last.(ci)
+    indexed = :(index_fun(getdata(x), $(inds...)))
+    if any(isnothing, axs)
+        all(ax -> ax isa Union{Nothing, NullAxis, FlatAxis, Shaped1DAxis}, axs) && return indexed
+        return :(getindex_runtime(index_fun, getdata(x), ($(inds...),), $axs))
+    end
+    axs = remove_nulls(axs...)
     return isempty(axs) ? indexed : :(ComponentArray($indexed, $axs...))
 end
 
