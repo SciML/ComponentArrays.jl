@@ -93,3 +93,21 @@ end
 
 # Make sure type promotion works correctly with StaticArrays of NamedTuples
 @test ComponentVector(a = SA[(a = 2, b = true)], b = false) isa ComponentVector{Int}
+
+@testset "NamedTuple field order, offsets, and element types" begin
+    groups = [(p = 1.0, q = [2.0, 3.0]), (p = 4.0, q = [5.0, 6.0])]
+    mat = [7.0 8.0; 9.0 10.0]
+    x = ComponentArray((head = 1, empty = (;), groups = groups, tail = (m = mat,)))
+    @test propertynames(x) == (:head, :empty, :groups, :tail)
+    @test getdata(x) == [1.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 9.0, 8.0, 10.0]
+    @test isempty(x.empty)
+    @test x.groups[2].p == 4.0
+    @test x.groups[2].q == [5.0, 6.0]
+    @test x.tail.m == mat
+
+    @test eltype(ComponentArray((a = Number[1.0], b = Number[2.0]))) === Float64
+    @test eltype(ComponentArray((a = Number[1],))) === Int
+    @test eltype(ComponentArray((a = Any[1], b = missing))) === Union{Int, Missing}
+    @test eltype(ComponentArray((a = Float64[],))) === Float64
+    @test_throws ErrorException ComponentArray((groups = [(p = [1.0],), (p = [1.0, 2.0],)],))
+end
