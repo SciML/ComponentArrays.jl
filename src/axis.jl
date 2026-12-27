@@ -330,8 +330,6 @@ function Base.iterate(
     return iterate(Inds, idx)
 end
 
-const NullOrFlatView{Inds, IdxMap} = ViewAxis{Inds, IdxMap, <:NullorFlatAxis}
-
 viewindex(::ViewAxis{Inds, IdxMap}) where {Inds, IdxMap} = Inds
 viewindex(::Type{<:ViewAxis{Inds, IdxMap}}) where {Inds, IdxMap} = Inds
 viewindex(i) = i

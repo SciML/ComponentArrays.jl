@@ -33,9 +33,6 @@ end
 function Base.show(io::IO, ::ViewAxis{Inds, IdxMap, <:Ax}) where {Inds, IdxMap, Ax}
     return print(io, "ViewAxis($Inds, $(Ax()))")
 end
-function Base.show(io::IO, ::ViewAxis{Inds, IdxMap, <:NullorFlatAxis}) where {Inds, IdxMap}
-    return print(io, Inds)
-end
 
 Base.show(io::IO, ci::ComponentIndex) = print(io, "ComponentIndex($(ci.idx), $(ci.ax))")
 
