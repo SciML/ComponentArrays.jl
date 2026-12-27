@@ -335,7 +335,6 @@ function Base.iterate(
 end
 
 const View = ViewAxis
-const NullOrFlatView{Inds, IdxMap} = ViewAxis{Inds, IdxMap, <:NullorFlatAxis}
 
 viewindex(::ViewAxis{Inds, IdxMap}) where {Inds, IdxMap} = Inds
 viewindex(::Type{<:ViewAxis{Inds, IdxMap}}) where {Inds, IdxMap} = Inds
