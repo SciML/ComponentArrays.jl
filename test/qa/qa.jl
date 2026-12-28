@@ -7,6 +7,13 @@ using JET
 using GPUArrays, KernelAbstractions, Mooncake, Optimisers, Reactant, RecursiveArrayTools
 using ReverseDiff, SciMLBase, SymbolicIndexingInterface, Tracker, Zygote
 
+@testset "Named component and runtime integer indexing" begin
+    mixed_getindex(x, i) = x[Val(:a), i]
+    ax = Axis(a = 1:2)
+    matrix = ComponentMatrix(ones(2, 2), ax, Axis(b = 1:2))
+    JET.@test_opt target_modules = (ComponentArrays,) mixed_getindex(matrix, 2)
+end
+
 # ExplicitImports silently skips an extension that fails to load, so assert the
 # extension modules actually exist rather than trusting a green run_qa.
 @testset "Extensions loaded" begin
