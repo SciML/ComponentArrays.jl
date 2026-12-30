@@ -70,6 +70,46 @@ end
     @test_throws BoundsError rowget(tmatrix, 6)
 end
 
+struct MixedIndexTestAxis <: AbstractAxis{(left = 1:2, right = 3:5)} end
+
+@testset "Mixed symbolic and runtime integer indices on named axes" begin
+    colget(x, i) = x[Val(:a), i]
+    rowget(x, i) = x[i, :a]
+    colscalar(x, i) = x[Val(:b), i]
+    colview(x, i) = view(x, Val(:a), i)
+    colmv(x, i) = Base.maybeview(x, :a, i)
+
+    ax = getaxes(ComponentArray(a = [1, 2], b = 3))[1]
+    other = Axis(left = 1:2, right = 3:5)
+    data = reshape(collect(1:15), 3, 5)
+    matrix = ComponentMatrix(data, ax, other)
+    i = Ref(2)
+
+    cols = @inferred colget(matrix, i[])
+    @test cols == [4, 5]
+    cols[1] = -4
+    @test data[1, 2] == 4
+    @test (@inferred colscalar(matrix, i[])) == 6
+    @test @ballocated($colscalar($matrix, ($i)[])) == 0
+    @test_throws BoundsError colget(matrix, 6)
+    @test colget(matrix, Int16(2)) == matrix[Val(:a), Val(Int16(2))]
+
+    cols_view = @inferred colview(matrix, i[])
+    cols_maybeview = @inferred colmv(matrix, i[])
+    cols_view[1] = -4
+    @test cols_maybeview[1] == data[1, 2] == -4
+    @test_throws BoundsError colview(matrix, 6)
+
+    transposed = ComponentMatrix(permutedims(data), other, ax)
+    @test (@inferred rowget(transposed, 3)) == [7, 8]
+    @test_throws BoundsError rowget(transposed, 6)
+
+    empty_rows = ComponentMatrix(zeros(Int, 0, 5), Axis(a = 1:0), other)
+    @test isempty(@inferred colget(empty_rows, i[]))
+
+    @test ComponentArrays.toviewindex(MixedIndexTestAxis(), i[]) === Val(2)
+end
+
 f = (out, x) -> (out .= x .+ x)
 out = deepcopy(ca)
 @test @ballocated($f($out, $ca)) == 0

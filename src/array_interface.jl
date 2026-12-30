@@ -161,6 +161,8 @@ Base.@propagate_inbounds Base.view(
 ) = view(getdata(x), idx...)
 
 toviewindex(::AbstractAxis, i) = toval(i)
+toviewindex(::Axis, i::Int) = i
+toviewindex(::FlatAxis, i::Int) = i
 toviewindex(::FlatAxis, i::Integer) = i
 
 Base.@propagate_inbounds function Base.view(x::ComponentArray, idx...)
@@ -232,6 +234,8 @@ end
     ci = broadcast(getaxes(x), idx, ntuple(identity, length(idx))) do ax, i, dim
         if ax isa FlatAxis && i <: Integer
             return (:(idx[$dim]), nothing)
+        elseif i === Int
+            return (:(idx[$dim]), NullAxis())
         end
         c = getindex(ax, getval(i))
         return (QuoteNode(c.idx), c.ax)

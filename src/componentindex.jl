@@ -10,9 +10,6 @@ function ComponentIndex(vax::ViewAxis{Inds, IdxMap, Ax}) where {Inds, IdxMap, Ax
     return ComponentIndex(Inds, vax.ax)
 end
 
-const FlatComponentIndex{Idx} = ComponentIndex{Idx, FlatAxis}
-const NullComponentIndex{Idx} = ComponentIndex{Idx, NullAxis}
-
 function Base.:(==)(ci1::ComponentIndex, ci2::ComponentIndex)
     return ci1.idx == ci2.idx && ci1.ax == ci2.ax
 end
