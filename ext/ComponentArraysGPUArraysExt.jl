@@ -21,6 +21,8 @@ function Base.fill!(A::GPUComponentArray{T}, x) where {T}
     return A
 end
 
+Base.collect(x::GPUComponentArray) = collect(getdata(x))
+
 LinearAlgebra.dot(x::GPUComponentArray, y::GPUComponentArray) = dot(getdata(x), getdata(y))
 LinearAlgebra.dot(x::GPUComponentArray, y::AbstractGPUArray) = dot(getdata(x), y)
 LinearAlgebra.dot(x::AbstractGPUArray, y::GPUComponentArray) = dot(x, getdata(y))
@@ -86,16 +88,31 @@ for (fname, op) in [
     end
 end
 
+# Whether every array in `x` is on the GPU, looking through nested `NamedTuple`s
+is_gpu(::Union{AbstractGPUArray, GPUComponentArray}) = true
+is_gpu(nt::NamedTuple) = all(is_gpu, values(nt))
+is_gpu(_) = false
+
+first_gpuarray(x::Union{AbstractGPUArray, GPUComponentArray}) = getdata(x)
+function first_gpuarray(nt::NamedTuple)
+    for x in nt
+        gpuarray = first_gpuarray(x)
+        gpuarray === nothing || return gpuarray
+    end
+    return nothing
+end
+
 function ComponentArrays.ComponentArray(
         nt::NamedTuple{
             names,
-            <:Tuple{Vararg{Union{GPUArrays.AbstractGPUArray, GPUComponentArray}}},
+            <:Tuple{Vararg{Union{AbstractGPUArray, GPUComponentArray, NamedTuple}}},
         }
     ) where {names}
+    gpuarray = is_gpu(nt) ? first_gpuarray(nt) : nothing
+    gpuarray === nothing && return @invoke ComponentArray(nt::NamedTuple)
     T = recursive_eltype(nt)
-    gpuarray = getdata(first(nt))
     G = Base.typename(typeof(gpuarray)).wrapper  # SciMLBase.parameterless_type(gpuarray)
-    return adapt(G, ComponentArray(NamedTuple{names}(map(adapt(Array{T}), nt))))
+    return adapt(G, ComponentArray(adapt(Array{T}, nt)))
 end
 
 function LinearAlgebra.mul!(

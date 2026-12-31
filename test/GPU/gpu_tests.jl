@@ -39,6 +39,42 @@ jlca = ComponentArray(jla, Axis(a = 1:2, b = 3:4))
     @test Array(similar(jlca, eltype(jlca), size(jlca)) .= jlca) == 1:4
 end
 
+@testset "NamedTuple construction" begin
+    host = (
+        layer_1 = (weight = Float32[1 2; 3 4], bias = Float32[5, 6]),
+        layer_2 = NamedTuple(),
+        layer_3 = (inner = (scale = Float32[7],),),
+    )
+    device = (
+        layer_1 = map(jl, host.layer_1),
+        layer_2 = NamedTuple(),
+        layer_3 = (inner = map(jl, host.layer_3.inner),),
+    )
+    x = ComponentArray(device)
+    @test getdata(x) isa JLArray{Float32, 1}
+    @test Array(getdata(x)) == [1, 3, 2, 4, 5, 6, 7]
+    @test getaxes(x) == getaxes(ComponentArray(host))
+    @test Array(x.layer_1.weight) == host.layer_1.weight
+
+    # A `ComponentArray` leaf and mixed element types
+    y = ComponentArray((a = (b = jlca,), c = (d = jl([0.5]),)))
+    @test getdata(y) isa JLArray{Float64, 1}
+    @test Array(getdata(y)) == [1, 2, 3, 4, 0.5]
+    @test Array(y.a.b.b) == [3, 4]
+
+    # Nested `NamedTuple`s without GPU arrays stay on the host
+    @test getdata(ComponentArray(host)) isa Vector{Float32}
+    @test getdata(ComponentArray((a = (b = [1.0],),))) == [1.0]
+end
+
+@testset "collect" begin
+    @test collect(jlca) isa Vector{Int}
+    @test collect(jlca) == 1:4
+    jlcm = ComponentArray(jl([1 2; 3 4]), Axis(a = 1:2), Axis(b = 1:2))
+    @test collect(jlcm) isa Matrix{Int}
+    @test collect(jlcm) == [1 2; 3 4]
+end
+
 @testset "adapt" begin
     x = [1 2; 3 4]
     jlx = JLArrays.Adapt.adapt(typeof(jlca), x)
