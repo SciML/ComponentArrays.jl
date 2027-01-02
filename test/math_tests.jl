@@ -214,3 +214,16 @@ let A = cmat + I
     @test typeof(Fqr_big) === typeof(qr!(copy(Abig))) === typeof(Fqr_big_instance)
 end
 @test ComponentArrays.ArrayInterface.parent_type(cmat) === Matrix{Float64}
+
+@testset "lmul!" begin
+    a = rand()
+    x = ComponentArray(a = rand(4), b = rand(4))
+
+    xdata = copy(getdata(x))
+    xaxes = getaxes(x)
+
+    y = lmul!(a, x)
+    @test y === x
+    @test getdata(x) ≈ a * xdata
+    @test getaxes(x) == xaxes
+end
