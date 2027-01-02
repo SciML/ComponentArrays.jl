@@ -7,8 +7,13 @@ versions = ["1"]
 os = ["ubuntu-latest"]
 arch = "x86"
 
+# `pre` is excluded while Mooncake has no release supporting Julia 1.14: Mooncake
+# >= 0.5.55 bounds itself to julia <= 1.13, so Pkg resolves 0.5.54, which fails to
+# precompile with `UndefVarError: WorldView not defined in Compiler`. Mooncake is a
+# hard dep of this environment, so the failure happens before any test is parsed and
+# cannot be gated in source. Restore "pre" once chalk-lab/Mooncake.jl#1272 lands.
 [Autodiff]
-versions = ["lts", "1", "pre"]
+versions = ["lts", "1"]
 in_all = false
 
 [GPU]
