@@ -571,3 +571,39 @@ julia> sum(prod(ca[k]) for k in valkeys(ca))
     return :($k)
 end
 valkeys(ca::ComponentVector) = valkeys(getaxes(ca)[1])
+
+"""
+    update_component_array(default::ComponentVector, update::ComponentVector)
+
+Copy `default` and replace matching fields by name, including partial updates to
+nested fields. Partitioned fields must have matching shapes and are updated
+record by record in order. Other matching fields must agree in structure and size.
+The result preserves the axes and element type of `default` and may use different
+backing storage.
+"""
+function update_component_array(default::ComponentVector, update::ComponentVector)
+    result = copy(default)
+    _update_component_array!(result, update)
+    return result
+end
+
+function _update_component_array!(result::ComponentArray, update::ComponentArray)
+    for key in propertynames(update)
+        hasproperty(result, key) || continue
+        dest, src = getproperty(result, key), update[key]
+        if (dest isa ComponentArray) != (src isa ComponentArray) ||
+                (dest isa LazyArray) != (src isa LazyArray)
+            throw(ArgumentError(lazy"Cannot update `$key`: structure differs"))
+        end
+        if dest isa ComponentArray
+            _update_component_array!(dest, src)
+        elseif size(dest) != size(src)
+            throw(ArgumentError(lazy"Cannot update `$key`: size differs"))
+        elseif dest isa LazyArray
+            foreach(_update_component_array!, dest, src)
+        else
+            result[key] = src
+        end
+    end
+    return nothing
+end
