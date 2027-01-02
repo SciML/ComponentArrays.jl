@@ -2,8 +2,10 @@
 Notes on new features (minor releases). For more details on bugfixes and non-feature-adding changes (patch releases), check out the [releases page](https://github.com/SciML/ComponentArrays.jl/releases).
 
 ### v0.15.0
-- Unpack array components as `StaticArray`s!
+- Unpack array components as `StaticArray`s with `@static_unpack`. Load `StaticArrays` before unpacking array components so their static array constructors are available.
 ```julia
+julia> using ComponentArrays, StaticArrays
+
 julia> x = ComponentArray(a=5, b=[4, 1], c = [1 2; 3 4], d=(e=2, f=[6, 30.0]));
 
 julia> @static_unpack a, b, c, d = x;
