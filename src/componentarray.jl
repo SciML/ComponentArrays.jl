@@ -571,3 +571,44 @@ julia> sum(prod(ca[k]) for k in valkeys(ca))
     return :($k)
 end
 valkeys(ca::ComponentVector) = valkeys(getaxes(ca)[1])
+
+"""
+    merge(ca::ComponentVector, others::ComponentVector...)
+
+Merge component vectors from left to right. Keys retain their first occurrence's
+order, and the rightmost value for each key replaces the whole component,
+including its nested axes and shape. The result promotes the input element
+types and uses their shared backing array kind. A single input is returned as is.
+
+```jldoctest
+julia> using ComponentArrays
+
+julia> merge(ComponentArray(a = 1.2, b = 2.3), ComponentArray(a = 1, h = 4))
+ComponentVector{Float64}(a = 1.0, b = 2.3, h = 4.0)
+```
+"""
+Base.merge(ca::ComponentVector) = ca
+Base.merge(ca::ComponentVector, cb::ComponentVector, cs::ComponentVector...) =
+    merge(merge(ca, cb), cs...)
+
+function Base.merge(ca::ComponentVector, cb::ComponentVector)
+    T = promote_type(eltype(ca), eltype(cb))
+    ax, sources = _merge_layout(only(getaxes(ca)), only(getaxes(cb)))
+    arrays = (getdata(ca), getdata(cb))
+    slices = map(((i, range),) -> T.(view(arrays[i], range)), sources)
+    data = isempty(slices) ? similar(arrays[1], T, 0) : reduce(vcat, slices)
+    return ComponentArray(data, (ax,))
+end
+
+@generated function _merge_layout(::Axis{A}, ::Axis{B}) where {A, B}
+    entries = merge(map(x -> (1, x), A), map(x -> (2, x), B))
+    offset = 0
+    layout = map(entries) do (i, entry)
+        inds = viewindex(entry)
+        range = first(inds):last(inds)
+        shifted = inds .+ (offset + 1 - first(range))
+        offset += length(inds)
+        return (ViewAxis(shifted, Axis(entry)), (i, range))
+    end
+    return :(($(Axis(map(first, layout))), $(map(last, values(layout)))))
+end
