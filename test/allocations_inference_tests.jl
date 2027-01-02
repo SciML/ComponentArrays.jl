@@ -4,6 +4,11 @@ include("shared/test_setup.jl")
 @test @ballocated(@view $ca[:c]) == 0
 @test @ballocated(@view $cmat[:c, :c]) == 0
 
+@testset "Partitioned NamedTuple construction allocations" begin
+    input = (a = fill((p = 1.0, q = ones(3)), 30),)
+    @test @ballocated(ComponentArray($input)) < 24 * 1024
+end
+
 @testset "View inference with runtime integer on a flat axis" begin
     colview(x, i) = view(x, Val(:a), i)
     rowview(x, i) = view(x, i, Val(:a))

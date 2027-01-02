@@ -294,7 +294,17 @@ function make_carray_args(A::Type{<:AbstractArray}, nt)
 end
 
 # Builds up data vector and returns appropriate AbstractAxis type for each input type
-function make_idx(data, nt::Union{NamedTuple, AbstractDict}, last_val)
+function make_idx(data, nt::NamedTuple, last_val)
+    len = recursive_length(nt)
+    lv = Ref(0)
+    inds = map(values(nt)) do v
+        ind = make_idx(data, v, lv[])[2]
+        lv[] = last_index(ind)
+        return ind
+    end
+    return (data, ViewAxis(last_index(last_val) .+ (1:len), NamedTuple{keys(nt)}(inds)))
+end
+function make_idx(data, nt::AbstractDict, last_val)
     len = recursive_length(nt)
     lv = Ref(0) # workaround for https://github.com/JuliaLang/julia/issues/15276
     kvs = (;
