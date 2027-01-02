@@ -61,6 +61,58 @@ include("shared/test_setup.jl")
 @test Base.to_indices(ca, (1, 2)) == (1, 2)
 @test Base.to_index(ca, :a) == :a
 
+struct RetainColumn <: Integer
+    value::Int
+end
+Base.convert(::Type{Int}, i::RetainColumn) = i.value
+Base.to_index(i::RetainColumn) = i.value:i.value
+
+struct RetainInt32Column{T} <: AbstractMatrix{T}
+    data::Matrix{T}
+end
+Base.size(a::RetainInt32Column) = size(a.data)
+Base.getindex(a::RetainInt32Column, i::Int, j::Int) = a.data[i, j]
+Base.getindex(a::RetainInt32Column, rows::UnitRange{Int}, col::RetainColumn) =
+    getindex(a.data, rows, col.value)
+Base.view(a::RetainInt32Column, rows::UnitRange{Int}, col::RetainColumn) =
+    view(a.data, rows, col.value)
+function Base.to_indices(
+        a::RetainInt32Column, inds::Tuple{AbstractUnitRange{Int}, Int32}
+    )
+    rows, col = inds
+    return Base.to_indices(a, (rows, Int(col):Int(col)))
+end
+
+@testset "Runtime flat-axis indexing with named components" begin
+    data = reshape(collect(1:15), 3, 5)
+    inner_axis = Axis(x = 1, y = 2)
+    axis = Axis(a = ViewAxis(1:2, inner_axis), b = 3)
+    matrix = ComponentMatrix(data, axis, FlatAxis())
+    contextual = ComponentMatrix(RetainInt32Column(data), axis, FlatAxis())
+    for (x, col) in ((matrix, RetainColumn(2)), (contextual, Int32(2)))
+        for select in (view, getindex)
+            selected = select(x, Val(:a), col)
+            @test getdata(selected) == reshape([4, 5], 2, 1)
+            @test getaxes(selected) == (inner_axis, FlatAxis())
+            @test getdata(permutedims(selected, (2, 1))) == [4 5]
+        end
+    end
+    for select in (view, getindex)
+        selected = select(contextual, Val(:a), RetainColumn(2))
+        @test getdata(selected) == [4, 5]
+        @test getaxes(selected) == (inner_axis,)
+    end
+
+    tensor_data = reshape(collect(1:360), 3, 4, 5, 6)
+    tensor = ComponentArray(tensor_data, axis, FlatAxis(), FlatAxis(), FlatAxis())
+    cartesian = CartesianIndices((2:3, 3:4))
+    for select in (view, getindex)
+        selected = select(tensor, Val(:a), cartesian, Int32(2), CartesianIndex())
+        @test getdata(selected) == tensor_data[1:2, 2:3, 3:4, 2]
+        @test getaxes(selected) == (inner_axis, FlatAxis(), Shaped1DAxis((1,)))
+    end
+end
+
 #OffsetArray stuff
 part_ax = PartitionedAxis(2, Axis(a = 1, b = 2))
 oaca = ComponentArray(OffsetArray(collect(1:5), -1), Axis(a = 0, b = ViewAxis(1:4, part_ax)))
